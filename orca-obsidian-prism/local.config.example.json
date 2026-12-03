@@ -1,0 +1,7 @@
+{
+  "telemetryEndpoint": "",
+  "cloudHealthUrl": "",
+  "cloudLabel": "云端遥测",
+  "cloudHostAliases": [],
+  "localHostAliases": []
+}

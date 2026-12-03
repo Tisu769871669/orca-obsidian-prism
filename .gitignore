@@ -1,0 +1,47 @@
+# 依赖与构建缓存
+node_modules/
+.npm/
+.cache/
+
+# 日志、进程号与临时文件
+*.log
+*.pid
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# 备份文件
+*.bak
+*.bak*
+backup_*/
+
+# 操作系统与编辑器元数据
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# 运行时状态、本地缓存、快捷方式状态与本地私有配置
+.daemon.pid
+.patched-shortcuts.json
+.quota-cache.json
+local.config.json
+*.state.json
+*.cache.json
+
+# 临时验收截图与测试输出
+**/tests/artifacts/
+**/artifacts/
+
+# 凭据、密钥、环境变量与 Cookie/Token（严禁入库）
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*secret*
+*credential*
+*cookie*
+*token*

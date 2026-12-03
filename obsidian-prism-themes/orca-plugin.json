@@ -1,0 +1,86 @@
+{
+  "manifestVersion": 2,
+  "id": "obsidian-prism-themes",
+  "name": "Obsidian Prism for Orca (非官方社区主题套件)",
+  "version": "2.1.0",
+  "execution": "data",
+  "license": "GPL-3.0-only",
+  "author": {
+    "name": "Tisu769871669 (Unofficial Orca Port; Original: RMvdesi)",
+    "url": "https://github.com/Tisu769871669/orca-obsidian-prism"
+  },
+  "repository": "https://github.com/Tisu769871669/orca-obsidian-prism",
+  "homepage": "https://github.com/Tisu769871669/orca-obsidian-prism",
+  "description": "基于开源项目 RMvdesi/obsidian-prism (GPL-3.0-only) 色彩令牌适配的 Orca 非官方社区主题套件，包含 6 套全量 79-Token UI、光学棱镜底纹、代码语法与 16 色终端主题（与 RMvdesi 及 Stably AI 无官方背书关系）。",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "capabilities": [],
+  "contributes": {
+    "themes": [
+      {
+        "id": "prism-obsidian",
+        "title": "Obsidian Prism · 深空黑曜 (Obsidian Dark)",
+        "path": "themes/prism-obsidian.json"
+      },
+      {
+        "id": "prism-warm",
+        "title": "Obsidian Prism · 暖炭玄岩 (Warm Charcoal)",
+        "path": "themes/prism-warm.json"
+      },
+      {
+        "id": "prism-titanium",
+        "title": "Obsidian Prism · 钛晶深蓝 (Titanium Dark)",
+        "path": "themes/prism-titanium.json"
+      },
+      {
+        "id": "prism-crystal",
+        "title": "Obsidian Prism · 白昼冷晶 (Daylight Crystal)",
+        "path": "themes/prism-crystal.json"
+      },
+      {
+        "id": "prism-alabaster",
+        "title": "Obsidian Prism · 暖白画册 (Warm Alabaster)",
+        "path": "themes/prism-alabaster.json"
+      },
+      {
+        "id": "prism-nebula",
+        "title": "Obsidian Prism · 星云钛白 (Titanium Nebula)",
+        "path": "themes/prism-nebula.json"
+      }
+    ],
+    "terminalThemes": [
+      {
+        "id": "prism-obsidian",
+        "title": "Obsidian Prism · 深空黑曜 (Obsidian Dark)",
+        "path": "terminal/prism-obsidian.json"
+      },
+      {
+        "id": "prism-warm",
+        "title": "Obsidian Prism · 暖炭玄岩 (Warm Charcoal)",
+        "path": "terminal/prism-warm.json"
+      },
+      {
+        "id": "prism-titanium",
+        "title": "Obsidian Prism · 钛晶深蓝 (Titanium Dark)",
+        "path": "terminal/prism-titanium.json"
+      },
+      {
+        "id": "prism-crystal",
+        "title": "Obsidian Prism · 白昼冷晶 (Daylight Crystal)",
+        "path": "terminal/prism-crystal.json"
+      },
+      {
+        "id": "prism-alabaster",
+        "title": "Obsidian Prism · 暖白画册 (Warm Alabaster)",
+        "path": "terminal/prism-alabaster.json"
+      },
+      {
+        "id": "prism-nebula",
+        "title": "Obsidian Prism · 星云钛白 (Titanium Nebula)",
+        "path": "terminal/prism-nebula.json"
+      }
+    ]
+  },
+  "icon": "icon.png"
+}

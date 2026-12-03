@@ -1,0 +1,39 @@
+{
+  "name": "orca-obsidian-prism",
+  "version": "2.0.0",
+  "description": "Unofficial community port of RMvdesi/obsidian-prism (GPL-3.0-only) for Orca — Orca 非官方社区适配版黑曜棱镜光学皮肤与动效套件（2D/3D 元素周期表模型选择器、星空粒子推理强度滑块与 WebGL2 切面水晶条、6 主题 × 4 强调色光学表面、对话光晕与流式编排、物理液体试管与像素桌宠生态）",
+  "license": "GPL-3.0-only",
+  "author": "Tisu769871669 (Unofficial Orca Port; Upstream Original Author: RMvdesi)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tisu769871669/orca-obsidian-prism.git"
+  },
+  "homepage": "https://github.com/Tisu769871669/orca-obsidian-prism#readme",
+  "bugs": {
+    "url": "https://github.com/Tisu769871669/orca-obsidian-prism/issues"
+  },
+  "keywords": [
+    "orca",
+    "obsidian-prism",
+    "theme",
+    "electron",
+    "cdp",
+    "webgl2",
+    "gpl-3.0",
+    "unofficial-port"
+  ],
+  "type": "module",
+  "scripts": {
+    "install:skin": "node ./install.mjs",
+    "uninstall:skin": "node ./uninstall.mjs",
+    "inject": "node ./src/daemon.mjs --once",
+    "daemon": "node ./src/daemon.mjs",
+    "restart:orca": "node ./restart-orca.mjs",
+    "test": "node ./tests/run-unit.mjs",
+    "test:unit": "node ./tests/run-unit.mjs",
+    "test:e2e": "node ./tests/cdp-e2e-verify.mjs --phase full"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "source": "https://github.com/RMvdesi/obsidian-prism",
+  "author": "RMvdesi",
+  "license": "GPL-3.0-only",
+  "synced_at": "2026-12-02T12:31:46.441079+00:00",
+  "upstream": {
+    "sha": "bf64fdc9ced2e485b60816e334601a565e1e144b",
+    "short_sha": "bf64fdc9ce",
+    "tag": "v1.0.9-beta.2",
+    "subject": "release: v1.0.9-beta.2",
+    "committed_at": "2026-12-01T04:47:00+08:00"
+  },
+  "source_files": {
+    "style.css": "fc0d0bb46eb6738f977c4bd389444c09c85c8ee2d8274c398cc44a9d2244820d",
+    "workbench/styles/v2-tokens.css": "9503a6fad0ea9dd52e27488b47019db520e6ba8332a2ae215dfed2114c5797fb",
+    "assets/logo.svg": "660f972037d73d6048392e91827b36eb91c71e923c4a0a15b59e588251961cbe"
+  },
+  "theme_count": 6
+}

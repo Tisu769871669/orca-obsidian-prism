@@ -1,0 +1,98 @@
+Orca Obsidian Prism — Unofficial Community Port for Orca (非官方社区适配版)
+================================================================================
+
+Port Maintainer / 移植维护者: Tisu769871669 (https://github.com/Tisu769871669/orca-obsidian-prism)
+License / 开源协议: GNU General Public License v3.0 only (GPL-3.0-only, 完整协议见 LICENSE)
+Modification & Release Notice (GPL-3.0 Sections 5(a) & 7(b)-(e)):
+  - Date of Modification / 修改日期: 2026-12-03
+  - Upstream Baseline / 上游基线: RMvdesi/obsidian-prism v1.0.9-beta.2 (commit bf64fdc9ce, GPL-3.0-only)
+  - Scope of Changes / 改动说明:
+    1. vendor/ 目录下 27 个上游物理、光学与 WebGL2 引擎文件保持上游原样（零修改），
+       完整保留原作者 RMvdesi 及社区贡献者的版权与许可声明。
+    2. src/、install.mjs、uninstall.mjs、restart-orca.mjs、scripts/ 与 tests/ 为面向
+       Orca 桌面客户端（stablyai/orca，MIT License）全新编写的独立零侵入 CDP 传输层、
+       React Fiber 会话桥接层、可选配额/连接遥测服务、6 主题光学材质层与标题栏控制台。
+    3. 本套件严禁且绝不修改 Orca 任何二进制或 app.asar 文件，绝不读取或上传任何凭据/Token。
+
+Non-Affiliation & Non-Endorsement Disclaimer / 非官方与非背书声明:
+  本项目为独立的非官方社区移植作品，与上游项目 Obsidian Prism 及其作者 RMvdesi 无官方隶属、
+  授权或背书关系；同时与 Stably AI / Orca 官方亦无隶属或背书关系。
+  "Obsidian Prism"、"RMvdesi" 与 "Orca" 仅用于如实注明上游归属与软件兼容性。
+
+--- BEGIN UPSTREAM GPL NOTICE ---
+Obsidian Prism (黑曜棱镜) — Optical UI, Motion & Thought Suite for Antigravity
+Copyright (C) 2026 RMvdesi (https://github.com/RMvdesi/obsidian-prism)
+
+================================================================================
+1. PRIMARY LICENSE & DOWNSTREAM DERIVATIVE OBLIGATIONS (GPL-3.0 + Section 7)
+================================================================================
+
+Obsidian Prism as a unified work and all original modules authored for this
+project are licensed under the GNU General Public License v3.0 (GPL-3.0-only).
+See the `LICENSE` file in the root directory for the full license text.
+
+Pursuant to Sections 4, 5, and 7 of the GNU General Public License v3.0, any
+person or entity distributing copies, modified versions, ports, repackaged
+installers, or derivative works based on Obsidian Prism MUST comply with all of
+the following conditions:
+
+  (a) Copyleft / Open-Source Reciprocity (Sections 5 & 6):
+      Any modified or derivative work distributed in source, bundled script, or
+      binary installer form MUST be licensed as a whole at no charge under the
+      GNU General Public License v3.0, with complete corresponding source code
+      made publicly accessible. Closed-source repackaging or proprietary
+      redistribution is strictly prohibited.
+
+  (b) Preservation of Legal & Attribution Notices (Section 7(b)):
+      You MUST retain all copyright notices, this `NOTICE` file, the
+      `THIRD_PARTY_NOTICES.md` file, and visible attribution crediting the
+      original project and author:
+        - Project: Obsidian Prism
+        - Author:  RMvdesi
+        - Source:  https://github.com/RMvdesi/obsidian-prism
+      If the derivative work includes an interactive settings or "About" UI
+      where legal notices or credits are displayed, equivalent attribution to
+      Obsidian Prism (RMvdesi) and its upstream contributors MUST be preserved.
+
+  (c) Prominent Modification Marking & Non-Endorsement (Sections 5(a), 7(c)-(e)):
+      Modified files and derivative distributions MUST carry prominent notices
+      stating that you changed the files and the date of modification. You may
+      NOT use the name "Obsidian Prism" or the author handle "RMvdesi" to
+      endorse or promote derived products or misrepresent modified versions as
+      official releases without prior written permission.
+
+================================================================================
+2. ABSORBED UPSTREAM OPEN-SOURCE COMPONENTS (MIT LICENSE — GPL-3.0 COMPATIBLE)
+================================================================================
+
+Obsidian Prism incorporates and adapts components from the following permissively
+licensed (MIT) open-source projects, whose original copyright and permission
+notices are preserved in full in `THIRD_PARTY_NOTICES.md`:
+
+  - 0DNANCY/agy-claude-style (https://github.com/0DNANCY/agy-claude-style)
+    Copyright (c) 2026 0DNANCY — MIT License (compatible with GPL-3.0-only)
+  - ATtacK030130/antigrative-dashboard v0.9.1 (https://github.com/ATtacK030130/antigrative-dashboard)
+    Copyright (c) 2026 AG Pulse contributors — MIT License (compatible with GPL-3.0-only),
+    absorbed and adapted in `vendor/pulse-dashboard/`
+  - LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider (https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)
+    Copyright (c) 2026 月上寒 / LLYSH-HANNARI — MIT License (compatible with GPL-3.0-only),
+    absorbed and adapted in `vendor/effort-slider/`
+  - yiheng8023/antigravity-chinese v3.3.63 (https://github.com/yiheng8023/antigravity-chinese)
+    Copyright (c) 2026 Antigravity Chinese Localization Contributors — MIT License (compatible with GPL-3.0-only),
+    dictionary & DOM translation reference re-architected into pure CDP Channel 4 in `vendor/host-i18n/`
+
+Design & interaction inspiration is also gratefully credited to:
+  - Nwflower/dsh-claude-style
+  - Microqian2th/dsh-codex-effort-slider
+  - mobius/dsh-performance-slider
+  - claudenoshujin/claude-web (Mascot Pile & Micro-Ecology Interaction Inspiration)
+  - wp3171216237/dsh-TUI (Deepy DeepSeek pixel whale design & water-spout inspiration, MIT License)
+
+================================================================================
+3. NON-AFFILIATION DISCLAIMER
+================================================================================
+
+Obsidian Prism is an independent open-source project and is not affiliated with
+or endorsed by Google LLC. "Antigravity" and "Google" are trademarks or product
+names of Google LLC, referenced solely to describe compatibility.
+--- END UPSTREAM GPL NOTICE ---

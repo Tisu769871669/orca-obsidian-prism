@@ -1,0 +1,42 @@
+{
+  "version": "2.0.0",
+  "css": [
+    "src/orca-prism.css"
+  ],
+  "scripts": [
+    "src/orca-host-bridge.js",
+    "src/stream-telemetry-engine.js",
+    "src/session-kv-matcher.js",
+    "src/compact-advisor.js",
+    "vendor/motion-engine.js",
+    "vendor/prism-rim-canvas.js",
+    "vendor/dual-mascot-rig.js",
+    "vendor/smooth-caret.js",
+    "vendor/vial-core.js",
+    "vendor/crystal-prism-core.js",
+    "vendor/animated-icons.js",
+    "vendor/model-glyph-crystal.js",
+    "vendor/ripple-core.js",
+    "vendor/conv-aura.js",
+    "vendor/stream-choreography.js",
+    "vendor/effort-slider/effort-i18n.js",
+    "vendor/effort-slider/upstream-client.js",
+    "vendor/periodic-picker/periodic-i18n-9loc.js",
+    "vendor/periodic-picker/model-catalog.js",
+    "vendor/periodic-picker/host-bridge.js",
+    "vendor/periodic-picker/orch-live-badge.js",
+    "vendor/periodic-picker/periodic-2d-style.js",
+    "vendor/periodic-picker/periodic-2d-view.js",
+    "vendor/periodic-picker/periodic-2d-sync.js",
+    "vendor/periodic-picker/periodic-2d-picker.js",
+    "vendor/periodic-picker/pbr-grain-assets.js",
+    "vendor/periodic-picker/audio-fx.js",
+    "vendor/periodic-picker/oled-cyber-screen.js",
+    "vendor/periodic-picker/keyboard-3d-gl.js",
+    "vendor/periodic-picker/bento-ui.js",
+    "vendor/periodic-picker/periodic-picker.js",
+    "src/orca-effort-bridge.js",
+    "src/orca-optics-bridge.js",
+    "src/orca-runtime.js"
+  ]
+}
