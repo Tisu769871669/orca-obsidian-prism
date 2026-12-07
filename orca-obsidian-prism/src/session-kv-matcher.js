@@ -86,7 +86,7 @@
     }
     const pHit = LEGACY_P_RE.exec(s);
     if (pHit) return pHit[1].toLowerCase();
-    const stripped = s.replace(/^(?:agy|antigravity|codex|claude):/i, '').trim();
+    const stripped = s.replace(/^(?:agy|antigravity|codex|claude|claude-code|pi):/i, '').trim();
     if (!stripped || stripped === 'local') return '';
     const uuidHit = !s.startsWith('legacy:') ? UUID_RE.exec(stripped) : null;
     if (uuidHit && stripped.length === uuidHit[1].length) return uuidHit[1].toLowerCase();
@@ -128,17 +128,21 @@
   }
 
   /**
-   * 从 agent 名称或当前模型名称归一化提供方类型（agy / codex / claude / ''）
+   * 从 agent 名称或当前模型名称归一化提供方类型（agy / codex / claude / pi / ''）
    */
   function inferSourceKind(agent, modelRaw) {
     const a = String(agent || '').trim().toLowerCase();
+    const m = String(modelRaw || '').trim().toLowerCase();
+    // 显式余额/路由前缀（magpie/deepseek/*、magpie-hapi/hapi/*、hapi/*、deepseek/*）归属 pi，绝不混入官方 Claude Pro
+    if (a === 'pi' || /(?:^|[\s(/])(?:magpie|magpie-hapi|hapi|deepseek)\//i.test(m)) {
+      return 'pi';
+    }
     if (a.includes('antigravity') || a === 'agy' || a.includes('gemini')) return 'agy';
     if (a.includes('codex') || a.includes('openai')) return 'codex';
     if (a.includes('claude')) return 'claude';
-    const m = String(modelRaw || '').trim().toLowerCase();
     if (!m) return '';
     if (/\b(?:gpt|codex|o1|o3|o4)\b/.test(m)) return 'codex';
-    if (/\b(?:claude|opus|sonnet|haiku)\b/.test(m)) return 'claude';
+    if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(m)) return 'claude';
     if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(m)) return 'agy';
     return '';
   }
@@ -327,11 +331,31 @@
     return cand.orcaSessionIds.map(normalizeSessionIdToken).filter(Boolean);
   }
 
+  function attachTokenBreakdown(target, src, fallbackSrc = null) {
+    const pickNonNeg = (key) => {
+      for (const obj of [src, fallbackSrc]) {
+        if (!obj || typeof obj !== 'object') continue;
+        const raw = obj[key];
+        if (raw === undefined || raw === null || raw === '') continue;
+        const n = Number(raw);
+        if (Number.isFinite(n) && n >= 0) return Math.round(n);
+      }
+      return null;
+    };
+    const inp = pickNonNeg('inputTokens');
+    const cr = pickNonNeg('cacheReadTokens');
+    const cc = pickNonNeg('cacheCreationTokens');
+    if (inp !== null) target.inputTokens = inp;
+    if (cr !== null) target.cacheReadTokens = cr;
+    if (cc !== null) target.cacheCreationTokens = cc;
+    return target;
+  }
+
   function buildProtocolKvResult(context, scope) {
     const pkv = context.protocolKv;
     if (!pkv || typeof pkv !== 'object') return null;
     if (!(Number(pkv.turns) > 0) || !Number.isFinite(pkv.cumHitPct)) return null;
-    return {
+    return attachTokenBreakdown({
       matched: true,
       isBlank: false,
       cacheHitPct: clampPct(pkv.cumHitPct),
@@ -342,7 +366,7 @@
       scope,
       source: 'protocol-live',
       sourceLabel: '本会话',
-    };
+    }, pkv);
   }
 
   /**
@@ -450,7 +474,7 @@
       const pkv = context.protocolKv && typeof context.protocolKv === 'object' ? context.protocolKv : null;
       const hasLiveLast = pkv && Number(pkv.turns) > 0 && Number.isFinite(pkv.lastHitPct);
       const useLiveCum = pkv && Number(pkv.turns) >= Number(exactBest.turns) && Number.isFinite(pkv.cumHitPct);
-      return {
+      return attachTokenBreakdown({
         matched: true,
         isBlank: false,
         cacheHitPct: useLiveCum ? clampPct(pkv.cumHitPct) : clampPct(exactBest.cumHitPct),
@@ -462,13 +486,15 @@
         turns: useLiveCum ? Number(pkv.turns) : Number(exactBest.turns) || 0,
         modelSteps: Number(exactBest.modelSteps) || undefined,
         userTurns: Number(exactBest.userTurns) || undefined,
+        lastContextTokens: Number(exactBest.lastContextTokens) || 0,
+        contextLimit: Number(exactBest.contextLimit) || 0,
         matchedId: exactBest.id || exactBest.rawId || null,
         matchMethod: 'exact-id',
         scope,
         source: isRemote ? 'cloud-session' : 'local-' + (exactBest.source || 'session'),
         sourceLabel: '本会话',
         score: exactBestScore,
-      };
+      }, useLiveCum ? pkv : exactBest, exactBest);
     }
 
     // ------------------------------------------------------------------------
@@ -521,16 +547,19 @@
       let score = 0;
 
       if (isRemote) {
-        // 云端非 ID 回退必须同时强校验：bot 不冲突 + 强标题相似（>=110）+ 上下文不背离
+        // 云端非 ID 回退必须同时强校验：bot 不冲突 + （强标题相似 或 远端工作区路径命中）+ 上下文不背离
         const candBot = normalizeTextForMatch(cand.bot);
         if (botName && candBot) {
           if (!isBotMatched(botName, candBot)) continue;
           score += 95;
         }
 
+        const candPaths = Array.isArray(cand.worktreePaths) ? cand.worktreePaths : (cand.cwd ? [cand.cwd] : []);
+        const remotePathHit = isPathMatched(context.worktreePath, candPaths);
         const titleScore = scoreTitleOverlap(tabTitle, cand.title);
-        if (titleScore < 110) continue;
-        score += titleScore;
+        if (titleScore < 110 && !(remotePathHit && usedTokens > 0)) continue;
+        score += titleScore >= 110 ? titleScore : 0;
+        if (remotePathHit) score += 200;
 
         const ctxInfo = computeContextRatio(usedTokens, Number(cand.lastContextTokens) || 0);
         if (ctxInfo && ctxInfo.ratio > 0.18 && ctxInfo.diff > 20000) continue;
@@ -578,7 +607,7 @@
       };
     }
 
-    return {
+    return attachTokenBreakdown({
       matched: true,
       isBlank: false,
       cacheHitPct: clampPct(best.cumHitPct),
@@ -586,13 +615,15 @@
       turns: Number(best.turns) || 0,
       modelSteps: Number(best.modelSteps) || undefined,
       userTurns: Number(best.userTurns) || undefined,
+      lastContextTokens: Number(best.lastContextTokens) || 0,
+      contextLimit: Number(best.contextLimit) || 0,
       matchedId: best.id || best.rawId || null,
       matchMethod: 'multi-factor-fallback',
       scope,
       source: isRemote ? 'cloud-session' : 'local-' + (best.source || 'session'),
       sourceLabel: '本会话',
       score: bestScore,
-    };
+    }, best);
   }
 
   /**

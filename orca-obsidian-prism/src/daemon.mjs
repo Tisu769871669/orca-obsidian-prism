@@ -3,15 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectCdp, listOrcaPages, readOrcaCdpPort, summarizeCdpError } from './cdp-client.mjs';
+import { createCcProQuotaService } from './cc-pro-quota-service.mjs';
 import { createConnectivityService } from './connectivity-service.mjs';
-import { readLocalConfig } from './local-config.mjs';
+import { LOCAL_CONFIG_PATH, readLocalConfig } from './local-config.mjs';
 import { createQuotaService } from './quota-service.mjs';
 import { configureHostAliases, createLocalSessionKvScanner } from './session-kv-service.mjs';
 
 const ROOT_DIR = fileURLToPath(new URL('../', import.meta.url));
-const CONFIG_PATH = path.join(ROOT_DIR, 'config.json');
+export const CONFIG_PATH = path.join(ROOT_DIR, 'config.json');
+export const USER_CONFIG_PATH = path.join(ROOT_DIR, 'user-config.state.json');
 export const DAEMON_SCRIPT = fileURLToPath(import.meta.url);
-export const DAEMON_VERSION = '2.5.7';
+export const DAEMON_VERSION = '2.7.1';
 export const PID_PATH = path.join(ROOT_DIR, '.daemon.pid');
 const LOG_PATH = path.join(ROOT_DIR, 'daemon.log');
 const LOG_LIMIT = 256 * 1024;
@@ -27,10 +29,29 @@ const DEFAULT_MANIFEST = {
     'vendor/smooth-caret.js', 'vendor/vial-core.js', 'src/orca-runtime.js',
   ],
 };
-const DEFAULT_CONFIG = {
-  enabled: true, ambientIntensity: 1, auraStyle: 'vivid', accentTone: 'follow', motionLevel: 'ultra',
-  prismRim: true, glassSurface: true, smoothCaret: true, telemetryBar: true, modelBadge: true,
-  compactAdvisor: true, mascot: 'r:c1,w1', mascotDock: 'composer', habitatMode: 'auto', showControlPill: true,
+export const DEFAULT_CONFIG = {
+  enabled: true,
+  surfacePreset: 'auto',
+  ambientIntensity: 1,
+  auraStyle: 'vivid',
+  accentTone: 'follow',
+  cornerStyle: 'balanced',
+  motionLevel: 'ultra',
+  periodicPickerMode: 'standard',
+  effortSlider: true,
+  convAura: true,
+  convRipple: false,
+  streamChoreography: true,
+  prismRim: true,
+  glassSurface: true,
+  smoothCaret: true,
+  telemetryBar: true,
+  modelBadge: true,
+  compactAdvisor: true,
+  mascot: 'r:c1,w1',
+  mascotDock: 'composer',
+  habitatMode: 'auto',
+  showControlPill: true,
 };
 
 function log(msg) {
@@ -46,25 +67,65 @@ function log(msg) {
   if (process.argv.some((arg) => ['--once', '--foreground', '--teardown'].includes(arg))) console.log(line);
 }
 
-export function readConfig(configPath = CONFIG_PATH) {
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// 递归合并纯对象字段，避免缺字段更新冲掉已有嵌套偏好
+function mergeConfigObjects(base, patch) {
+  const out = isPlainObject(base) ? { ...base } : {};
+  if (!isPlainObject(patch)) return out;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (isPlainObject(value) && isPlainObject(out[key])) {
+      out[key] = mergeConfigObjects(out[key], value);
+    } else {
+      out[key] = isPlainObject(value) ? mergeConfigObjects({}, value) : value;
+    }
+  }
+  return out;
+}
+
+function readJsonObject(filePath) {
+  if (!filePath) return null;
   try {
-    return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) };
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return isPlainObject(parsed) ? parsed : null;
   } catch {
-    return { ...DEFAULT_CONFIG };
+    return null;
   }
 }
 
-export function saveConfig(next, configPath = CONFIG_PATH) {
-  if (!next || typeof next !== 'object' || Array.isArray(next)) return null;
-  const merged = { ...readConfig(configPath), ...next };
-  const tmp = configPath + '.' + process.pid + '.tmp';
+function resolveUserConfigPath(configPath, userConfigPath) {
+  if (userConfigPath !== undefined) return userConfigPath;
+  // 仅传入默认模板路径时自动绑定 user-config.state.json；传入自定义单路径时保持旧单测向后兼容
+  return path.resolve(configPath) === path.resolve(CONFIG_PATH) ? USER_CONFIG_PATH : null;
+}
+
+export function readConfig(configPath = CONFIG_PATH, userConfigPath = undefined) {
+  const resolvedUserPath = resolveUserConfigPath(configPath, userConfigPath);
+  let merged = mergeConfigObjects({}, DEFAULT_CONFIG);
+  const templateCfg = readJsonObject(configPath);
+  if (templateCfg) merged = mergeConfigObjects(merged, templateCfg);
+  const userCfg = readJsonObject(resolvedUserPath);
+  if (userCfg) merged = mergeConfigObjects(merged, userCfg);
+  return merged;
+}
+
+export function saveConfig(next, configPath = CONFIG_PATH, userConfigPath = undefined) {
+  if (!isPlainObject(next)) return null;
+  const resolvedUserPath = resolveUserConfigPath(configPath, userConfigPath);
+  const targetPath = resolvedUserPath || configPath;
+  const merged = mergeConfigObjects(readConfig(configPath, resolvedUserPath), next);
+  const tmp = targetPath + '.' + process.pid + '.tmp';
   try {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     fs.writeFileSync(tmp, JSON.stringify(merged, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, configPath);
+    fs.renameSync(tmp, targetPath);
     return merged;
   } catch {
     try { fs.rmSync(tmp, { force: true }); } catch {}
-    log('[warn] 保存 config.json 失败');
+    log('[warn] 保存用户配置失败: ' + path.basename(targetPath));
     return null;
   }
 }
@@ -92,15 +153,25 @@ const runtimeHostAliases = {
 };
 configureHostAliases(runtimeHostAliases);
 
+function sanitizeConfigForBrowser(cfg) {
+  if (!isPlainObject(cfg)) return {};
+  const copy = { ...cfg };
+  // ccProProxyUrl 仅供本机守护进程后端直连代理使用，绝不注入渲染进程（避免暴露代理认证信息）
+  delete copy.ccProProxyUrl;
+  return copy;
+}
+
 export function buildInjectionBundle({
-  rootDir = ROOT_DIR, config = readConfig(path.join(rootDir, 'config.json')), telemetry = null,
+  rootDir = ROOT_DIR,
+  config = readConfig(path.join(rootDir, 'config.json'), path.join(rootDir, 'user-config.state.json')),
+  telemetry = null,
   hostAliases = runtimeHostAliases,
   bundle = readBundle(rootDir),
 } = {}) {
   return [
     ';window.__orcaPrismTeardown?.();',
     'window.__orcaPrismCssText = ' + JSON.stringify(bundle.css) + ';',
-    'window.__orcaPrismInitialConfig = ' + JSON.stringify(config) + ';',
+    'window.__orcaPrismInitialConfig = ' + JSON.stringify(sanitizeConfigForBrowser(config)) + ';',
     'window.__orcaPrismHostAliases = ' + JSON.stringify(hostAliases) + ';',
     'window.__orcaPrismInitialTelemetry = ' + JSON.stringify(telemetry) + ';',
     'window.__orcaPrismLocalTelemetry = window.__orcaPrismInitialTelemetry;',
@@ -111,8 +182,13 @@ export function buildInjectionBundle({
 }
 
 const attachedSessions = new Map();
+const ccProQuotaService = createCcProQuotaService({
+  userConfigPath: USER_CONFIG_PATH,
+  localConfigPath: LOCAL_CONFIG_PATH,
+});
 const quotaService = createQuotaService({
   endpoint: localConfig.telemetryEndpoint,
+  ccProService: ccProQuotaService,
 });
 const connectivityService = createConnectivityService({
   cloudUrl: localConfig.cloudHealthUrl,
@@ -127,7 +203,7 @@ let connectivityInFlight = null;
 function computeLocalKvDigest(localSessions) {
   if (!Array.isArray(localSessions) || !localSessions.length) return '';
   return localSessions
-    .map((r) => `${r.id}|${r.rawId || ''}|${r.turns}|${r.cumHitPct}|${r.lastHitPct}|${r.lastContextTokens}|${r.lastActiveMs || 0}|${(r.orcaSessionIds || []).join(',')}`)
+    .map((r) => `${r.id}|${r.rawId || ''}|${r.turns}|${r.cumHitPct}|${r.lastHitPct}|${r.cacheReadTokens ?? ''}|${r.cacheCreationTokens ?? ''}|${r.lastContextTokens}|${r.contextLimit || 0}|${r.lastActiveMs || 0}|${(r.orcaSessionIds || []).join(',')}`)
     .join(';');
 }
 
@@ -207,7 +283,7 @@ export function triggerManualQuotaRefresh({ service = quotaService, sessions = a
       } catch {}
     }));
     if (result.ok) {
-      log('[ok] 手动刷新远端三池额度成功 (quotaFetchedAt=' + (payload?.quotaFetchedAt || 'unknown') + ')');
+      log('[ok] 手动刷新远端全池配额成功 (quotaFetchedAt=' + (payload?.quotaFetchedAt || 'unknown') + ')');
     } else {
       log('[warn] 手动刷新远端额度失败（已保留上次有效快照）: ' + result.error);
     }

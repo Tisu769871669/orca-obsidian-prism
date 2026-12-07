@@ -240,8 +240,20 @@
       if (!agent && typeof p.agent === 'string' && p.agent) {
         agent = p.agent;
       }
+      if (!agent && typeof p.provider === 'string' && p.provider) {
+        agent = p.provider;
+      }
+      if (!agent && typeof p.engine === 'string' && p.engine) {
+        agent = p.engine;
+      }
       if (!contextUsage && p.contextUsage && typeof p.contextUsage === 'object') {
         contextUsage = p.contextUsage;
+      }
+      if (!providerSessionId && p.providerSession) {
+        providerSessionId = extractProviderId(p.providerSession, { allowBare: true });
+      }
+      if (!providerSessionId && typeof p.providerSessionId === 'string' && p.providerSessionId) {
+        providerSessionId = extractProviderId(p.providerSessionId, { allowBare: true });
       }
       if (!attachmentEnvironmentId && typeof p.attachmentEnvironmentId === 'string' && p.attachmentEnvironmentId) {
         attachmentEnvironmentId = p.attachmentEnvironmentId;
@@ -268,6 +280,11 @@
       const p = paneFiber.memoizedProps;
       if (p && typeof p === 'object') {
         if (!sessionId && typeof p.sessionId === 'string' && p.sessionId) sessionId = p.sessionId;
+        if (!agent && typeof p.agent === 'string' && p.agent) agent = p.agent;
+        if (!agent && typeof p.provider === 'string' && p.provider) agent = p.provider;
+        if (!agent && typeof p.engine === 'string' && p.engine) agent = p.engine;
+        if (!agent && typeof p.fileLinkContext?.agent === 'string' && p.fileLinkContext.agent) agent = p.fileLinkContext.agent;
+        if (!contextUsage && p.contextUsage && typeof p.contextUsage === 'object') contextUsage = p.contextUsage;
         if (!tabId && typeof p.tabId === 'string' && p.tabId) tabId = p.tabId;
         if (!roomId && typeof p.roomId === 'string' && p.roomId) roomId = p.roomId;
         if (!botGroup && typeof p['data-bot-group'] === 'string' && p['data-bot-group']) botGroup = p['data-bot-group'];
@@ -310,7 +327,7 @@
         }
       }
       // 同步轻量读取当前 Fiber 链上常见的 session/tabMeta hook（限定步数，零性能压力）
-      if (!providerSessionId || !conversationName) {
+      if (!providerSessionId || !conversationName || !agent || !contextUsage) {
         let hook = paneFiber.memoizedState;
         for (let hi = 0; hook && hi < 18; hi += 1, hook = hook.next) {
           const ms = hook.memoizedState;
@@ -318,10 +335,15 @@
           if (!providerSessionId && ms.providerSession) {
             providerSessionId = extractProviderId(ms.providerSession, { allowBare: true });
           }
+          if (!providerSessionId && typeof ms.providerSessionId === 'string' && ms.providerSessionId) {
+            providerSessionId = extractProviderId(ms.providerSessionId, { allowBare: true });
+          }
           if (!providerSessionId && Array.isArray(ms.messages) && ms.messages.length) {
             const lastMsg = ms.messages[ms.messages.length - 1];
             providerSessionId = extractProviderId(lastMsg?.turnId || lastMsg?.itemId || lastMsg?.id, { allowBare: false });
           }
+          if (!agent && typeof ms.agent === 'string' && ms.agent) agent = ms.agent;
+          if (!contextUsage && ms.contextUsage && typeof ms.contextUsage === 'object') contextUsage = ms.contextUsage;
           if (!conversationName && typeof ms.conversationName === 'string' && ms.conversationName.trim()) {
             conversationName = ms.conversationName.trim().slice(0, 100);
           }

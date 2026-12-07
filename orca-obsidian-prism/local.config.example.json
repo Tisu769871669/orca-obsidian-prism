@@ -2,6 +2,7 @@
   "telemetryEndpoint": "",
   "cloudHealthUrl": "",
   "cloudLabel": "云端遥测",
+  "ccProProxyUrl": "",
   "cloudHostAliases": [],
   "localHostAliases": []
 }

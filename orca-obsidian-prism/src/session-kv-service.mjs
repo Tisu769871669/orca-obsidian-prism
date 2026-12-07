@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { discoverClaudeHomes } from './claude-profiles.mjs';
 import './session-kv-matcher.js';
 
 const matcher = globalThis.__orcaPrismSessionKv;
@@ -36,15 +37,29 @@ const FOREIGN_REF_RE = /(?:codex|claude|worker|subagent|peer|bot|同目录|另�
 const WIN_PATH_RE = /[A-Z]:\\\\[^\s"'<>|{}[\],;]{3,120}|[A-Z]:\\[^\s"'<>|{}[\],;]{3,120}/gi;
 
 const ANCHORED_HEADER_ORCA_RE = /^\s*(?:<orca_session_id>)?orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:<\/orca_session_id>)?(?:\s|$)/i;
+const ORCA_PREAMBLE_SESSION_RE = /(?:^|\n)\s*Your Orca session ID is:\s*orca_session_id:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\s|$)/i;
+
+function extractMessageContentText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (let i = 0; i < content.length; i += 1) {
+    const blk = content[i];
+    if (typeof blk === 'string') parts.push(blk);
+    else if (blk && typeof blk === 'object' && typeof blk.text === 'string') parts.push(blk.text);
+  }
+  return parts.join('\n');
+}
 
 /**
- * 仅从明确的结构化元数据字段（session_meta / 顶层显式 orca_session_id）或第 0 行锚定系统归属头提取本会话 Orca sessionId，
+ * 仅从明确的结构化元数据字段（session_meta / 顶层显式 orca_session_id）或首轮锚定系统归属头提取本会话 Orca sessionId，
  * 严禁对普通 USER_INPUT 正文或助手响应正文做泛正则提取，彻底杜绝外部引用的 UUID 污染本会话身份。
  */
 function extractOrcaSessionIds(text) {
   const ids = new Set();
   if (!text || typeof text !== 'string') return [];
-  const headLines = text.slice(0, 24576).split(/\r?\n/).slice(0, 24);
+  const headLines = text.slice(0, 65536).split(/\r?\n/).slice(0, 32);
+  let sawClaudeFirstUser = false;
   for (let i = 0; i < headLines.length; i += 1) {
     const line = headLines[i];
     if (!line || (!line.includes('orca_session_id') && !line.includes('orcaSessionId'))) continue;
@@ -70,7 +85,7 @@ function extractOrcaSessionIds(text) {
     // 2) 严格排除助手/规划响应与普通对话正文
     if (type === 'PLANNER_RESPONSE' || type === 'ASSISTANT' || role === 'assistant') continue;
 
-    // 3) session_meta 结构化头允许匹配其中的系统指令归属；普通 USER_INPUT 仅限第 0 行行首锚定系统前缀
+    // 3) session_meta 结构化头允许匹配其中的系统指令归属；普通 USER_INPUT 仅限第 0 行行首锚定；Claude 首条 user 消息允许匹配 Orca 固定前导头
     if (type === 'SESSION_META') {
       const metaText =
         typeof obj.payload?.instructions === 'string'
@@ -82,6 +97,11 @@ function extractOrcaSessionIds(text) {
       if (hit) ids.add(hit[1].toLowerCase());
     } else if (i === 0 && type === 'USER_INPUT' && typeof obj.content === 'string') {
       const hit = ANCHORED_HEADER_ORCA_RE.exec(obj.content);
+      if (hit) ids.add(hit[1].toLowerCase());
+    } else if (!sawClaudeFirstUser && type === 'USER' && obj.message) {
+      sawClaudeFirstUser = true;
+      const userHeadText = extractMessageContentText(obj.message.content).slice(0, 1200);
+      const hit = ANCHORED_HEADER_ORCA_RE.exec(userHeadText) || ORCA_PREAMBLE_SESSION_RE.exec(userHeadText);
       if (hit) ids.add(hit[1].toLowerCase());
     }
     if (ids.size >= 2) break;
@@ -208,6 +228,8 @@ export function parseAgyTranscriptContent(text, convId = '', lastActiveMs = 0) {
     cumHitPct: computeAgyCacheHit(sumInput, sumCacheRead),
     lastHitPct,
     lastStepHitPct,
+    inputTokens: sumInput,
+    cacheReadTokens: sumCacheRead,
     lastContextTokens: hasLastStep ? lastStepInput + lastStepCacheRead + lastStepOutput : 0,
     lastActiveMs: latestTs,
     orcaSessionIds: extractOrcaSessionIds(text),
@@ -345,11 +367,23 @@ export function parseCodexRolloutContent(text, fallbackId = '', lastActiveMs = 0
     turns: Math.max(1, turns),
     cumHitPct,
     lastHitPct,
+    inputTokens: cumIn,
+    cacheReadTokens: cumCached,
     lastContextTokens,
     lastActiveMs: latestTs,
     orcaSessionIds: extractOrcaSessionIds(text),
     worktreePaths: [...worktreePaths].filter(Boolean).slice(0, 3),
   };
+}
+
+export function inferClaudeContextLimit(modelRaw, explicitLimit = 0) {
+  const explicit = Number(explicitLimit);
+  if (Number.isFinite(explicit) && explicit >= 10_000) return Math.round(explicit);
+  const m = String(modelRaw || '').trim().toLowerCase();
+  if (!m) return 200_000;
+  if (/\[1m\]|\b1m\b/.test(m)) return 1_000_000;
+  if (/\bopus\b/.test(m)) return 1_000_000;
+  return 200_000;
 }
 
 /**
@@ -371,6 +405,7 @@ export function parseClaudeTranscriptContent(text, fallbackId = '', lastActiveMs
         sessionId: key,
         worktreePaths: new Set(),
         model: '',
+        explicitContextWindow: 0,
         latestTs: Number(lastActiveMs) || 0,
         byMessageId: new Map(),
       };
@@ -382,7 +417,7 @@ export function parseClaudeTranscriptContent(text, fallbackId = '', lastActiveMs
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (!line || (!line.includes('"usage"') && !line.includes('"cwd"'))) continue;
+    if (!line || (!line.includes('"usage"') && !line.includes('"cwd"') && !line.includes('"cost-state"'))) continue;
     let obj;
     try {
       obj = JSON.parse(line);
@@ -400,9 +435,20 @@ export function parseClaudeTranscriptContent(text, fallbackId = '', lastActiveMs
     const validTs = Number.isFinite(ts) && ts > 0 ? ts : 0;
     if (validTs > b.latestTs) b.latestTs = validTs;
 
+    if (obj?.type === 'cost-state' && obj.modelUsage && typeof obj.modelUsage === 'object') {
+      for (const [mName, mInfo] of Object.entries(obj.modelUsage)) {
+        if (mName && mName !== '<synthetic>' && !b.model) b.model = mName;
+        const cw = Number(mInfo?.contextWindow);
+        if (Number.isFinite(cw) && cw >= 10_000) b.explicitContextWindow = cw;
+      }
+      continue;
+    }
+
     const usage = obj?.message?.usage;
     if (!usage || typeof usage !== 'object') continue;
-    if (typeof obj.message.model === 'string' && obj.message.model) b.model = obj.message.model;
+    if (typeof obj.message.model === 'string' && obj.message.model && obj.message.model !== '<synthetic>') {
+      b.model = obj.message.model;
+    }
 
     const msgKey = typeof obj.message.id === 'string' && obj.message.id ? obj.message.id : `anon:${anonIdx++}`;
     const inp = Math.max(0, Number(usage.input_tokens) || 0);
@@ -471,7 +517,11 @@ export function parseClaudeTranscriptContent(text, fallbackId = '', lastActiveMs
     turns: validTurns,
     cumHitPct: computeClaudeCacheHit(sumIn, sumCr, sumCc),
     lastHitPct: lastTurn ? computeClaudeCacheHit(lastTurn.inp, lastTurn.cr, lastTurn.cc) : null,
+    inputTokens: sumIn,
+    cacheReadTokens: sumCr,
+    cacheCreationTokens: sumCc,
     lastContextTokens: lastTurn ? lastTurn.inp + lastTurn.cr + lastTurn.cc + lastTurn.out : 0,
+    contextLimit: inferClaudeContextLimit(chosen.model, chosen.explicitContextWindow),
     lastActiveMs: chosen.latestTs,
     orcaSessionIds: extractOrcaSessionIds(text),
     worktreePaths: [...chosen.worktreePaths].filter(Boolean).slice(0, 3),
@@ -516,16 +566,67 @@ function computeCloudFallbackHit(source, inp, cr, cc, totalTokens = 0, outputTok
   return computeAgyCacheHit(inp, cr);
 }
 
+function normalizeCloudSource(rawSource, rawProvider, idStr) {
+  const src = String(rawSource || '').trim().toLowerCase();
+  const prov = String(rawProvider || '').trim().toLowerCase();
+  const cand = src || prov;
+  if (cand === 'claude' || cand === 'claude-code' || cand === 'cc-pro' || /^claude:/i.test(idStr)) return 'claude';
+  if (cand === 'antigravity' || cand === 'agy') return 'agy';
+  if (cand === 'codex' || cand === 'openai') return 'codex';
+  return cand;
+}
+
+function collectCloudOrcaIds(item) {
+  const out = new Set();
+  const candidates = [
+    ...(Array.isArray(item.orca_session_ids) ? item.orca_session_ids : []),
+    ...(Array.isArray(item.orcaSessionIds) ? item.orcaSessionIds : []),
+    item.orca_session_id,
+    item.orcaSessionId,
+    item.session_id,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const clean = normalizeSessionIdToken(raw.replace(/^orca_session_id:/i, ''));
+    if (clean && clean.length >= 12) out.add(clean);
+  }
+  return [...out];
+}
+
+function collectCloudWorktreePaths(item) {
+  const out = new Set();
+  const candidates = [
+    ...(Array.isArray(item.worktree_paths) ? item.worktree_paths : []),
+    ...(Array.isArray(item.worktreePaths) ? item.worktreePaths : []),
+    item.worktree_path,
+    item.worktreePath,
+    item.cwd,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const norm = normalizePathForMatch(raw);
+    if (norm) out.add(norm);
+  }
+  return [...out].slice(0, 4);
+}
+
 export function normalizeCloudSessions(rawSessions) {
   if (!Array.isArray(rawSessions)) return [];
   const out = [];
   for (const item of rawSessions.slice(0, 200)) {
     if (!item || typeof item !== 'object') continue;
-    const source = String(item.source || '').toLowerCase();
+    const idStr = String(item.id || '').slice(0, 120);
+    const source = normalizeCloudSource(item.source, item.provider, idStr);
+    const rawInp = item.input ?? item.inputTokens;
+    const rawCr = item.cache_read ?? item.cacheReadTokens;
+    const rawCc = item.cache_creation ?? item.cacheCreationTokens;
+    const hasInp = rawInp !== undefined && rawInp !== null && Number.isFinite(Number(rawInp));
+    const hasCr = rawCr !== undefined && rawCr !== null && Number.isFinite(Number(rawCr));
+    const hasCc = rawCc !== undefined && rawCc !== null && Number.isFinite(Number(rawCc));
     const turns = Math.max(0, Number(item.turns) || 0);
-    const inp = Math.max(0, Number(item.input) || 0);
-    const cr = Math.max(0, Number(item.cache_read) || 0);
-    const cc = Math.max(0, Number(item.cache_creation) || 0);
+    const inp = Math.max(0, Number(rawInp) || 0);
+    const cr = Math.max(0, Number(rawCr) || 0);
+    const cc = Math.max(0, Number(rawCc) || 0);
     const tot = Math.max(0, Number(item.total_tokens) || 0);
     const outTok = Math.max(0, Number(item.output) || 0);
 
@@ -552,13 +653,14 @@ export function normalizeCloudSessions(rawSessions) {
       }
     }
 
-    const idStr = String(item.id || '').slice(0, 120);
-    const rawIdStr = String(item.raw_id || stripSourcePrefix(idStr) || '').trim().toLowerCase().slice(0, 120);
+    const rawIdStr = String(item.raw_id || item.rawId || stripSourcePrefix(idStr) || '').trim().toLowerCase().slice(0, 120);
     const ts = typeof item.last_active === 'string' ? Date.parse(item.last_active) : 0;
-    out.push({
+    const contextLimit = Math.max(0, Number(item.context_limit ?? item.contextLimit ?? item.window_tokens ?? item.windowTokens) || 0);
+    const row = {
       id: idStr,
       rawId: rawIdStr,
       source,
+      provider: String(item.provider || source || '').toLowerCase().slice(0, 32),
       scope: 'cloud',
       host: String(item.host || '云端').slice(0, 32),
       bot: String(item.bot || '').slice(0, 48),
@@ -569,14 +671,24 @@ export function normalizeCloudSessions(rawSessions) {
       lastHitPct,
       lastContextTokens: Math.max(0, Number(item.last_context) || 0),
       lastActiveMs: Number.isFinite(ts) ? ts : 0,
-    });
+    };
+    if (hasInp) row.inputTokens = inp;
+    if (hasCr) row.cacheReadTokens = cr;
+    if (hasCc) row.cacheCreationTokens = cc;
+    if (contextLimit > 0) row.contextLimit = contextLimit;
+    const orcaSessionIds = collectCloudOrcaIds(item);
+    if (orcaSessionIds.length) row.orcaSessionIds = orcaSessionIds;
+    const worktreePaths = collectCloudWorktreePaths(item);
+    if (worktreePaths.length) row.worktreePaths = worktreePaths;
+    out.push(row);
   }
   return out;
 }
 
-function listRecentFiles(rootDir, { matchFile, maxDepth = 4, limit = 32, nowMs = Date.now() }) {
+function listRecentFiles(rootDir, { matchFile, skipDir = null, maxDepth = 4, limit = 32, nowMs = Date.now(), pinnedIds = null } = {}) {
   if (!rootDir || !fs.existsSync(rootDir)) return [];
   const found = [];
+  const pinnedSet = pinnedIds && pinnedIds.size > 0 ? pinnedIds : null;
   function walk(dir, depth) {
     if (depth > maxDepth) return;
     let ents;
@@ -588,32 +700,52 @@ function listRecentFiles(rootDir, { matchFile, maxDepth = 4, limit = 32, nowMs =
     for (const ent of ents) {
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) {
+        if (typeof skipDir === 'function' && skipDir(ent.name, full)) continue;
         walk(full, depth + 1);
       } else if (ent.isFile() && matchFile(ent.name, full)) {
         try {
           const st = fs.statSync(full);
           if (st.size <= 0 || st.size > MAX_FILE_BYTES) continue;
-          if (nowMs - st.mtimeMs > MAX_AGE_MS) continue;
-          found.push({ file: full, mtimeMs: st.mtimeMs, size: st.size, name: ent.name });
+          const baseLower = ent.name.replace(/\.jsonl$/i, '').toLowerCase();
+          const isPinned = Boolean(pinnedSet && pinnedSet.has(baseLower));
+          if (!isPinned && nowMs - st.mtimeMs > MAX_AGE_MS) continue;
+          found.push({ file: full, mtimeMs: st.mtimeMs, size: st.size, name: ent.name, pinned: isPinned });
         } catch {}
       }
     }
   }
   walk(rootDir, 0);
-  found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  found.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.mtimeMs - a.mtimeMs));
   return found.slice(0, limit);
 }
 
 /**
- * 创建带 mtime+size 增量缓存的本机会话 KV 目录扫描器（支持按硬 ID 定向定位）
+ * 创建带 mtime+size 增量缓存的本机会话 KV 目录扫描器（支持按硬 ID 定向定位 + Orca 托管 claude-profiles 多账号扫描）
  */
 export function createLocalSessionKvScanner({
   homeDir = os.homedir(),
   agyBrainDir = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain'),
   codexSessionsDir = path.join(homeDir, '.codex', 'sessions'),
-  claudeProjectsDir = path.join(homeDir, '.claude', 'projects'),
+  claudeProjectsDir = undefined,
+  claudeProjectsDirs = null,
+  discoverClaudeHomesFn = discoverClaudeHomes,
 } = {}) {
   const fileCache = new Map();
+
+  function resolveClaudeProjectDirs() {
+    if (Array.isArray(claudeProjectsDirs)) {
+      return claudeProjectsDirs.filter(Boolean);
+    }
+    if (typeof claudeProjectsDir === 'string') {
+      return claudeProjectsDir ? [claudeProjectsDir] : [];
+    }
+    try {
+      const homes = discoverClaudeHomesFn({ homeDir });
+      return homes.map((h) => h.projectsDir).filter(Boolean);
+    } catch {
+      return [path.join(homeDir, '.claude', 'projects')];
+    }
+  }
 
   function parseCached(entry, parser) {
     const prev = fileCache.get(entry.file);
@@ -634,6 +766,13 @@ export function createLocalSessionKvScanner({
   function scanLocalSessions(nowMs = Date.now(), { targetProviderIds = [] } = {}) {
     const records = [];
     const seenFiles = new Set();
+    const pinnedSet = new Set();
+    if (Array.isArray(targetProviderIds)) {
+      for (const rawTarget of targetProviderIds) {
+        const tid = normalizeSessionIdToken(String(rawTarget || ''));
+        if (tid && !/[/\\.]/.test(tid)) pinnedSet.add(tid.toLowerCase());
+      }
+    }
 
     // 1. 本机 Antigravity (agy) 会话：直接定位 brain/<convId>/.system_generated/logs/transcript.jsonl
     if (agyBrainDir && fs.existsSync(agyBrainDir)) {
@@ -641,19 +780,15 @@ export function createLocalSessionKvScanner({
       const agySeenDirs = new Set();
 
       // 若调用方给出了明确活跃 providerSessionId，优先直达检查（突破时间窗与前 N 条截断）
-      if (Array.isArray(targetProviderIds)) {
-        for (const rawTarget of targetProviderIds) {
-          const tid = normalizeSessionIdToken(String(rawTarget || ''));
-          if (!tid || /[/\\.]/.test(tid)) continue;
-          const directFile = path.join(agyBrainDir, tid, '.system_generated', 'logs', 'transcript.jsonl');
-          try {
-            const st = fs.statSync(directFile);
-            if (st.size > 0 && st.size <= MAX_FILE_BYTES) {
-              agySeenDirs.add(tid.toLowerCase());
-              agyCandidates.push({ file: directFile, mtimeMs: st.mtimeMs, size: st.size, convId: tid, pinned: true });
-            }
-          } catch {}
-        }
+      for (const tid of pinnedSet) {
+        const directFile = path.join(agyBrainDir, tid, '.system_generated', 'logs', 'transcript.jsonl');
+        try {
+          const st = fs.statSync(directFile);
+          if (st.size > 0 && st.size <= MAX_FILE_BYTES) {
+            agySeenDirs.add(tid.toLowerCase());
+            agyCandidates.push({ file: directFile, mtimeMs: st.mtimeMs, size: st.size, convId: tid, pinned: true });
+          }
+        } catch {}
       }
 
       try {
@@ -682,6 +817,7 @@ export function createLocalSessionKvScanner({
       maxDepth: 4,
       limit: 32,
       nowMs,
+      pinnedIds: pinnedSet,
     });
     for (const entry of codexFiles) {
       seenFiles.add(entry.file);
@@ -690,28 +826,38 @@ export function createLocalSessionKvScanner({
       if (rec) records.push(rec);
     }
 
-    // 3. 本机 Claude 会话
-    const claudeFiles = listRecentFiles(claudeProjectsDir, {
-      matchFile: (name) => name.endsWith('.jsonl'),
-      maxDepth: 3,
-      limit: 24,
-      nowMs,
-    });
-    for (const entry of claudeFiles) {
-      seenFiles.add(entry.file);
+    // 3. 本机 Claude 会话（覆盖 Orca 托管 claude-profiles/*/home/projects 与默认 ~/.claude/projects）
+    const claudeFiles = [];
+    for (const projDir of resolveClaudeProjectDirs()) {
+      const files = listRecentFiles(projDir, {
+        matchFile: (name) => name.endsWith('.jsonl'),
+        skipDir: (dirName) => dirName === 'subagents',
+        maxDepth: 3,
+        limit: 48,
+        nowMs,
+        pinnedIds: pinnedSet,
+      });
+      for (const entry of files) {
+        if (seenFiles.has(entry.file)) continue;
+        seenFiles.add(entry.file);
+        claudeFiles.push(entry);
+      }
+    }
+    claudeFiles.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.mtimeMs - a.mtimeMs));
+    for (const entry of claudeFiles.slice(0, 48)) {
       const fallbackId = entry.name.replace(/\.jsonl$/i, '');
       const rec = parseCached(entry, (text, e) => parseClaudeTranscriptContent(text, fallbackId, e.mtimeMs));
       if (rec) records.push(rec);
     }
 
-    if (fileCache.size > 128) {
+    if (fileCache.size > 192) {
       for (const key of fileCache.keys()) {
         if (!seenFiles.has(key)) fileCache.delete(key);
       }
     }
 
     records.sort((a, b) => (b.lastActiveMs || 0) - (a.lastActiveMs || 0));
-    return records.slice(0, 64);
+    return records.slice(0, 96);
   }
 
   return { scanLocalSessions };

@@ -5,7 +5,8 @@
 //   - 星空 22 粒子推理强度滑块 + WebGL2 切面水晶条（自适应强制第一位）
 //   - 对话区 WebGL2 地平线光晕、矩阵波纹、丝绒流式羽化、思考光学分隔线与品牌晶石徽标
 //   - 全套 6 主题 × 4 强调色光学表面材质
-//   - 三池严格隔离（Gemini / Claude / Codex）实体物理液体试管与紧凑遥测条
+//   - 多渠道严格隔离（Gemini / Claude·AGY / Codex / DS / Hapi / CC Pro）实体物理液体试管与紧凑遥测条，
+//     按 conversationKey 会话作用域隔离速率 / 缓存 / 上下文展示（视图模型见 telemetry-view-model.js）
 //   - 严守 3 条体验铁律：Prism 一键总开关零残留 / 弹窗零遮挡 / 流光严格仅限聊天输入框
 // ============================================================================
 (function (G) {
@@ -54,12 +55,45 @@
     showControlPill: true,
   };
 
+  const PENDING_CONFIG_STORAGE_KEY = '__orcaPrismPendingConfigV1';
+
+  function readPendingLocalConfig() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PENDING_CONFIG_STORAGE_KEY) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writePendingLocalConfig(nextCfg) {
+    try {
+      if (typeof localStorage !== 'undefined' && nextCfg && typeof nextCfg === 'object') {
+        localStorage.setItem(PENDING_CONFIG_STORAGE_KEY, JSON.stringify(nextCfg));
+      }
+    } catch {}
+  }
+
+  function clearPendingLocalConfig() {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(PENDING_CONFIG_STORAGE_KEY);
+    } catch {}
+  }
+
+  const hasAuthoritativeInitialConfig = Boolean(
+    G.__orcaPrismInitialConfig && typeof G.__orcaPrismInitialConfig === 'object' && !Array.isArray(G.__orcaPrismInitialConfig)
+  );
+  // 磁盘 user-config.state.json 为权威真源；仅在完全缺少初始配置时回退读取暂存备份
   let config = {
     ...DEFAULT_CONFIG,
-    ...(G.__orcaPrismInitialConfig && typeof G.__orcaPrismInitialConfig === 'object'
-      ? G.__orcaPrismInitialConfig
-      : {}),
+    ...(hasAuthoritativeInitialConfig ? G.__orcaPrismInitialConfig : readPendingLocalConfig() || {}),
   };
+  let hasPendingConfigPersist = false;
+  if (hasAuthoritativeInitialConfig && typeof G.__orcaPrismSaveConfig === 'function') {
+    clearPendingLocalConfig();
+  }
 
   let telemetryPayload = {
     version: 2,
@@ -68,10 +102,12 @@
     source: 'local-only',
     stale: false,
     pools: {
-      gemini: { id: 'gemini', label: 'Gemini', provider: 'AGY · Gemini', available: false, h5: null, weekly: null },
-      claude: { id: 'claude', label: 'Claude', provider: 'AGY · Claude & GPT', available: false, h5: null, weekly: null },
-      codex: { id: 'codex', label: 'Codex', provider: 'Codex / ChatGPT', available: false, h5: null, weekly: null },
+      gemini: { id: 'gemini', kind: 'window', label: 'Gemini', tabLabel: 'Gemini', provider: 'AGY · Gemini', available: false, h5: null, weekly: null },
+      claude: { id: 'claude', kind: 'window', label: 'Claude', tabLabel: 'Claude', provider: 'AGY · Claude & GPT', available: false, h5: null, weekly: null },
+      codex: { id: 'codex', kind: 'window', label: 'Codex', tabLabel: 'Codex', provider: 'Codex / ChatGPT', available: false, h5: null, weekly: null },
+      'cc-pro': { id: 'cc-pro', kind: 'window', label: 'Claude Code', tabLabel: 'CC Pro', provider: 'Claude Code · Official', available: false, h5: null, weekly: null, ccProStatus: 'none', ccProError: null },
     },
+    poolOrder: ['gemini', 'claude', 'codex', 'cc-pro'],
     usage: {
       cacheHitPct: null,
       todayTokens: 0,
@@ -92,6 +128,18 @@
       updatedAt: 0,
     },
   };
+
+  const hostBridge = () => G.__orcaPrismHostBridge;
+  function poolRouter() {
+    return G.__orcaPrismPoolRouter;
+  }
+  // 纯前端遥测视图模型（会话作用域隔离 / 分态展示 / 渠道描述），缺失时自动回退旧版展示逻辑
+  function telemetryView() {
+    return G.__orcaPrismTelemetryView || null;
+  }
+  const RUNTIME_STARTED_AT = Date.now();
+  // 首次注入后额度快照仍未到达的「加载中」宽限期（超时后如实降级为不可用，绝不无限转圈）
+  const QUOTA_BOOT_LOADING_MS = 15_000;
 
   let lastCloudSyncRequestAt = 0;
   let lastCloudSyncSessionKey = '';
@@ -127,14 +175,40 @@
       const nextLocalUpdatedAt = Number.isFinite(rawCat?.localUpdatedAt)
         ? rawCat.localUpdatedAt
         : prevCat.localUpdatedAt || Date.now();
+      const basePools = {
+        gemini: raw.pools.gemini || telemetryPayload.pools.gemini,
+        claude: raw.pools.claude || telemetryPayload.pools.claude,
+        codex: raw.pools.codex || telemetryPayload.pools.codex,
+      };
+      if (raw.pools['cc-pro'] && typeof raw.pools['cc-pro'] === 'object') {
+        basePools['cc-pro'] = raw.pools['cc-pro'];
+      } else if (telemetryPayload.pools['cc-pro']) {
+        basePools['cc-pro'] = telemetryPayload.pools['cc-pro'];
+      }
+      for (const [k, v] of Object.entries(raw.pools)) {
+        if (!k.startsWith('magpie:') || k === 'magpie:codex' || !v || typeof v !== 'object') continue;
+        // 绝不让空/旧 magpie:claude 覆盖或重复阻塞第一顺位 cc-pro 池
+        if (k === 'magpie:claude' && (!v.available || v.readDeferred || (raw.pools['cc-pro'] && typeof raw.pools['cc-pro'] === 'object') || basePools['cc-pro']?.available)) {
+          continue;
+        }
+        basePools[k] = v;
+      }
+      // 可选后端扩展：ccPro 官方订阅额度对象并入 CC Pro（cc-pro）池，缺省时零影响
+      const ccProRaw = raw.ccPro !== undefined ? raw.ccPro : telemetryPayload.ccPro;
+      const mergedPools = telemetryView()?.applyCcProPool ? telemetryView().applyCcProPool(basePools, ccProRaw) : basePools;
+      const nextPoolOrder = poolRouter()?.normalizePoolOrder
+        ? poolRouter().normalizePoolOrder(mergedPools, raw.poolOrder)
+        : [
+            'gemini',
+            'claude',
+            'codex',
+            ...Object.keys(mergedPools).filter((k) => k !== 'gemini' && k !== 'claude' && k !== 'codex'),
+          ];
       telemetryPayload = {
         ...telemetryPayload,
         ...raw,
-        pools: {
-          gemini: raw.pools.gemini || telemetryPayload.pools.gemini,
-          claude: raw.pools.claude || telemetryPayload.pools.claude,
-          codex: raw.pools.codex || telemetryPayload.pools.codex,
-        },
+        pools: mergedPools,
+        poolOrder: nextPoolOrder,
         usage: {
           ...telemetryPayload.usage,
           ...(raw.usage && typeof raw.usage === 'object' ? raw.usage : {}),
@@ -165,6 +239,21 @@
         todayCalls: raw.todayCalls ?? telemetryPayload.usage.todayCalls,
       };
     }
+
+    // 局部推送（无 pools）也透传每会话扩展与 ccPro 对象，确保后端增量字段即时生效
+    if (!raw.pools || typeof raw.pools !== 'object') {
+      if (raw.sessionTelemetry !== undefined) telemetryPayload.sessionTelemetry = raw.sessionTelemetry;
+      if (raw.activeSession !== undefined) telemetryPayload.activeSession = raw.activeSession;
+      if (raw.ccPro !== undefined) {
+        telemetryPayload.ccPro = raw.ccPro;
+        if (telemetryView()?.applyCcProPool) {
+          telemetryPayload.pools = telemetryView().applyCcProPool(telemetryPayload.pools || {}, raw.ccPro);
+          telemetryPayload.poolOrder = poolRouter()?.normalizePoolOrder
+            ? poolRouter().normalizePoolOrder(telemetryPayload.pools, telemetryPayload.poolOrder)
+            : telemetryPayload.poolOrder;
+        }
+      }
+    }
   }
 
   mergeTelemetryPayload(G.__orcaPrismInitialTelemetry || G.__orcaPrismLocalTelemetry);
@@ -172,6 +261,10 @@
   // 方案 A（只读协议流旁路）+ 方案 B（DOM MutationObserver 兜底）按 sessionId 彻底隔离的流式遥测引擎
   const streamLib = G.__orcaPrismStreamTelemetry || null;
   const streamTracker = streamLib?.createSessionStreamTracker?.({ pauseGapMs: 1500, maxSessions: 32 }) || null;
+  // 按 conversationKey + 模型维度隔离的展示作用域状态机（切会话 / 切模型 / 切工作区即时作废上一作用域展示）
+  const conversationScope = telemetryView()?.createConversationScope?.() || null;
+  let lastConversationInfo = null;
+  let lastScopeHadIdentity = false;
   const statusSubEntries = new Map();
   const runtimeEnvNameMap = new Map();
   let runtimeEnvListLoading = false;
@@ -179,6 +272,7 @@
   const activeSessionSub = {
     key: '',
     sessionId: '',
+    bucketKey: '',
     envId: '',
     gen: 0,
     handle: null,
@@ -194,7 +288,6 @@
   let activeSessionKeyForPlanB = '';
   let userSubmitBound = false;
 
-  const hostBridge = () => G.__orcaPrismHostBridge;
   const compactSnoozeStore = G.__orcaPrismCompactAdvisor?.createSnoozeStore?.() || null;
   let compactTestOverride = null;
   let compactToastTimer = 0;
@@ -630,15 +723,22 @@
   }
 
   /**
-   * 严格按当前模型名与 Orca Fiber agent 归类所属配额池，绝不串池
+   * 严格按当前模型名、Orca Fiber agent 与动态 Magpie 配额池归类所属配额池，绝不串池
    */
   function resolveActivePoolId(modelLabel, agentName) {
+    const router = poolRouter();
+    if (router && typeof router.resolveActivePoolId === 'function') {
+      return router.resolveActivePoolId(modelLabel, agentName, telemetryPayload.pools, telemetryPayload.poolOrder);
+    }
     const m = String(modelLabel || '').toLowerCase();
-    if (/\b(claude|opus|sonnet|haiku)\b/.test(m)) return 'claude';
+    const a = String(agentName || '').toLowerCase();
     if (/\b(codex|gpt|openai|o[134])\b/.test(m)) return 'codex';
     if (/\b(gemini|neon|carbon|hydrogen|argon|flash|orchestrator)\b|编排/.test(m)) return 'gemini';
-    const a = String(agentName || '').toLowerCase();
+    if (/\b(claude|opus|sonnet|haiku|fable)\b/.test(m)) {
+      return a.includes('claude') && !a.includes('antigravity') && a !== 'pi' ? 'cc-pro' : 'claude';
+    }
     if (a.includes('codex')) return 'codex';
+    if (a.includes('claude') && !a.includes('antigravity') && a !== 'pi') return 'cc-pro';
     if (a.includes('claude')) return 'claude';
     return 'gemini';
   }
@@ -661,12 +761,38 @@
     return null;
   }
 
+  function getOrderedPoolIds() {
+    const router = poolRouter();
+    if (router && typeof router.normalizePoolOrder === 'function') {
+      return router.normalizePoolOrder(telemetryPayload.pools, telemetryPayload.poolOrder);
+    }
+    return ['gemini', 'claude', 'codex'];
+  }
+
   function getPoolData(poolId) {
-    const key = poolId === 'claude' || poolId === 'codex' ? poolId : 'gemini';
+    const pools = telemetryPayload.pools || {};
+    if (poolId && pools[poolId]) return pools[poolId];
+    if (poolId === 'cc-pro') {
+      return {
+        id: 'cc-pro',
+        kind: 'window',
+        label: 'Claude Code',
+        tabLabel: 'CC Pro',
+        provider: 'Claude Code · Official',
+        available: false,
+        h5: null,
+        weekly: null,
+        ccProStatus: 'none',
+        ccProError: null,
+      };
+    }
     return (
-      telemetryPayload.pools?.[key] || {
-        id: key,
-        label: key === 'claude' ? 'Claude' : key === 'codex' ? 'Codex' : 'Gemini',
+      pools.gemini || {
+        id: 'gemini',
+        kind: 'window',
+        label: 'Gemini',
+        tabLabel: 'Gemini',
+        provider: 'AGY · Gemini',
         available: false,
         h5: null,
         weekly: null,
@@ -807,28 +933,45 @@
       modelName = modelRaw.replace(/\s*·\s*/g, ' · ');
     }
 
-    const activePoolId = resolveActivePoolId(modelRaw || modelName, fiberState?.agent);
-    const activePool = getPoolData(activePoolId);
+    // 2) 配额池路由：模型 + agent 精确归类（官方 claude 引擎 → cc-pro；pi 引擎 → Magpie 余额池），稍后可被守护进程会话级归属覆写
+    const tv = telemetryView();
+    const agentName = String(fiberState?.agent || '');
+    let activePoolId = resolveActivePoolId(modelRaw || modelName, agentName);
 
-    // 2) 当前上下文窗口（优先读可见会话的 Fiber contextUsage，其次读可见上下文按钮 aria）
+    // 3) 当前上下文窗口：Fiber contextUsage → 上下文按钮 aria → 协议流 usage_update → 守护进程每会话扩展 → 已匹配会话目录
+    const advisor = G.__orcaPrismCompactAdvisor;
+    const defaultWindowTokens = advisor?.resolveDefaultContextWindow
+      ? advisor.resolveDefaultContextWindow({ modelRaw, modelName, agent: agentName })
+      : 512_000;
     let usedTokens = 0;
-    let maxTokens = 512_000;
+    let maxTokens = defaultWindowTokens;
+    let hasExplicitMax = false;
     let usedPct = 0;
     let hasContextData = false;
+    let contextSource = 'none';
+    const recomputeUsedPct = () =>
+      maxTokens > 0 ? Math.max(0, Math.min(100, Math.round((usedTokens / maxTokens) * 100))) : 0;
 
     const ctxBtn =
       [...(scope.querySelectorAll?.('button[aria-label^="上下文 "], button[aria-label^="Context "]') || [])].find(isElVisible) ||
       [...doc.querySelectorAll('button[aria-label^="上下文 "], button[aria-label^="Context "]')].find(isElVisible) ||
       null;
 
-    if (fiberState?.contextUsage && typeof fiberState.contextUsage.windowTokens === 'number' && fiberState.contextUsage.windowTokens > 0) {
-      usedTokens = Math.max(0, Math.round(Number(fiberState.contextUsage.usedTokens) || 0));
-      maxTokens = Math.max(1000, Math.round(fiberState.contextUsage.windowTokens));
+    const fiberCtx = fiberState?.contextUsage && typeof fiberState.contextUsage === 'object' ? fiberState.contextUsage : null;
+    const fiberWinRaw = Number(fiberCtx?.windowTokens ?? fiberCtx?.maxTokens ?? fiberCtx?.contextWindow ?? fiberCtx?.limit);
+    const fiberUsedRaw = Number(fiberCtx?.usedTokens ?? fiberCtx?.used);
+    if (fiberCtx && ((Number.isFinite(fiberWinRaw) && fiberWinRaw > 0) || (Number.isFinite(fiberUsedRaw) && fiberUsedRaw > 0))) {
+      usedTokens = Number.isFinite(fiberUsedRaw) && fiberUsedRaw > 0 ? Math.round(fiberUsedRaw) : 0;
+      if (Number.isFinite(fiberWinRaw) && fiberWinRaw > 0) {
+        maxTokens = Math.max(1000, Math.round(fiberWinRaw));
+        hasExplicitMax = true;
+      }
       usedPct =
-        typeof fiberState.contextUsage.percentage === 'number'
-          ? Math.max(0, Math.min(100, Math.round(fiberState.contextUsage.percentage)))
-          : Math.max(0, Math.min(100, Math.round((usedTokens / maxTokens) * 100)));
+        typeof fiberCtx.percentage === 'number'
+          ? Math.max(0, Math.min(100, Math.round(fiberCtx.percentage)))
+          : recomputeUsedPct();
       hasContextData = true;
+      contextSource = 'fiber';
     } else if (ctxBtn) {
       const aria = ctxBtn.getAttribute('aria-label') || '';
       const mTok = /([\d.]+\s*[kKmM]?)\s*\/\s*([\d.]+\s*[kKmM]?)/.exec(aria);
@@ -836,30 +979,117 @@
       if (mTok) {
         usedTokens = parseTokenAmount(mTok[1]);
         maxTokens = Math.max(1000, parseTokenAmount(mTok[2]));
+        hasExplicitMax = true;
         hasContextData = true;
       }
       if (mPct) {
         usedPct = Math.max(0, Math.min(100, Math.round(Number(mPct[1]))));
         hasContextData = true;
       } else if (usedTokens > 0 && maxTokens > 0) {
-        usedPct = Math.max(0, Math.min(100, Math.round((usedTokens / maxTokens) * 100)));
+        usedPct = recomputeUsedPct();
       }
+      if (hasContextData) contextSource = 'aria';
     }
 
-    // 3) 绑定当前可见会话的方案 A 只读协议旁路与按 sessionId 隔离的流式遥测
+    // 4) 绑定当前可见会话的方案 A 只读协议旁路与按 envId + sessionId + provider 隔离的流式遥测
     const usage = telemetryPayload.usage || {};
     const liveSessionId = String(fiberState?.sessionId || '');
     const liveEnvId = fiberState?.runtimeEnvironmentId ? String(fiberState.runtimeEnvironmentId) : '';
-    const sessionKey =
+    const baseSessionKey =
       liveSessionId ||
       String(fiberState?.tabId || '') ||
       `${fiberState?.worktreePath || 'local'}|${modelRaw || modelName || 'default'}`;
+    const liveProviderKey =
+      streamLib?.normalizeProviderKey?.(agentName, modelRaw || modelName) ||
+      agentName.trim().toLowerCase() ||
+      activePoolId;
+    const sessionKey =
+      streamLib?.buildScopedSessionKey?.(baseSessionKey, liveProviderKey, modelRaw, liveEnvId) ||
+      `${liveEnvId || 'local'}::${baseSessionKey}::${liveProviderKey}`;
 
     if (config.enabled && !destroyed) {
-      syncActiveProtocolSubscription(liveSessionId, liveEnvId);
+      syncActiveProtocolSubscription(liveSessionId, liveEnvId, sessionKey);
+    }
+
+    if (streamTracker && sessionKey && (agentName || modelRaw || fiberState?.providerSessionId)) {
+      streamTracker.updateSessionMeta?.(sessionKey, {
+        agent: agentName,
+        provider: liveProviderKey,
+        model: modelRaw || '',
+        providerSessionId: fiberState?.providerSessionId || '',
+      });
     }
 
     const streamMeta = streamTracker?.getSessionMetrics?.(sessionKey) || null;
+    if (!hasExplicitMax && typeof streamMeta?.contextMax === 'number' && streamMeta.contextMax > 0) {
+      maxTokens = Math.max(1000, Math.round(streamMeta.contextMax));
+      hasExplicitMax = true;
+      if (hasContextData && usedTokens > 0) usedPct = recomputeUsedPct();
+    }
+    if ((!hasContextData || usedTokens <= 0) && typeof streamMeta?.contextUsed === 'number' && streamMeta.contextUsed > 0) {
+      usedTokens = Math.round(streamMeta.contextUsed);
+      usedPct = recomputeUsedPct();
+      hasContextData = true;
+      contextSource = 'protocol';
+    }
+    const providerSessionId = String(streamMeta?.providerSessionId || fiberState?.providerSessionId || '').trim();
+
+    // 4.1) 会话作用域：按 conversationKey + 模型维度隔离，切会话 / 切模型 / 切工作区瞬间作废上一作用域展示
+    const conversationKey =
+      tv?.buildConversationKey?.({
+        sessionId: liveSessionId,
+        tabId: fiberState?.tabId,
+        envId: liveEnvId,
+        worktreePath: fiberState?.worktreePath,
+        modelRaw: modelRaw || modelName,
+      }) || sessionKey;
+    // 身份门控：已锁定有身份会话后，单帧 Fiber 读取失败（按钮重渲染）不得被误判为切会话，避免钉选标签被重置与「同步中」闪烁
+    const scopeHasIdentity = Boolean(liveSessionId || fiberState?.tabId);
+    const canObserveScope = Boolean(conversationScope) && (scopeHasIdentity || !lastScopeHadIdentity);
+    if (canObserveScope) lastScopeHadIdentity = scopeHasIdentity;
+    const scopeInfo = canObserveScope
+      ? conversationScope.observe({
+          baseKey: conversationKey,
+          modelKey: tv?.normalizeModelScope ? tv.normalizeModelScope(modelRaw || modelName) : String(modelRaw || modelName),
+          fingerprint: tv?.metricsFingerprint ? tv.metricsFingerprint(streamMeta) : '',
+          nowMs: Date.now(),
+        })
+      : {
+          conversationKey,
+          changed: false,
+          sessionChanged: false,
+          modelChanged: false,
+          generation: 0,
+          settling: false,
+          suppressCarryover: false,
+          sinceSwitchMs: Infinity,
+        };
+    if (scopeInfo.changed && scopeInfo.generation > 1) onConversationScopeChanged(scopeInfo);
+
+    // 4.2) 守护进程每会话扩展字段（严格身份校验：异会话 / 无身份 / 非法数值一律拒收）
+    const sessionExt = tv?.pickSessionExtension
+      ? tv.pickSessionExtension(telemetryPayload, { conversationKey, sessionId: liveSessionId, providerSessionId })
+      : null;
+    if (sessionExt) {
+      if (!hasExplicitMax && sessionExt.contextMax !== null) {
+        maxTokens = Math.max(1000, Math.round(sessionExt.contextMax));
+        hasExplicitMax = true;
+        if (hasContextData && usedTokens > 0) usedPct = recomputeUsedPct();
+      }
+      if ((!hasContextData || usedTokens <= 0) && sessionExt.contextUsed !== null && sessionExt.contextUsed > 0) {
+        usedTokens = Math.round(sessionExt.contextUsed);
+        usedPct = recomputeUsedPct();
+        hasContextData = true;
+        contextSource = 'daemon';
+      }
+    }
+
+    // 4.3) 守护进程会话级 quotaPoolId / quotaSource 命中真实存在的池时优先于模型路由
+    const quotaOverride = tv?.resolveQuotaPoolOverride ? tv.resolveQuotaPoolOverride(sessionExt, telemetryPayload.pools) : '';
+    if (quotaOverride) activePoolId = quotaOverride;
+    const activePoolExists = Boolean(telemetryPayload.pools && telemetryPayload.pools[activePoolId]);
+    const activePool = getPoolData(activePoolId);
+
     const sessionContext = buildVisibleSessionContext(composerEl, fiberState, modelRaw, usedTokens, hasContextData, streamMeta);
     const kvLib = G.__orcaPrismSessionKv;
     const catalog = telemetryPayload.sessionCatalog || {
@@ -867,9 +1097,42 @@
       cloud: Array.isArray(telemetryPayload.cloudSessions) ? telemetryPayload.cloudSessions : [],
       global7dCacheHitPct: Number.isFinite(telemetryPayload.global7dCacheHitPct) ? telemetryPayload.global7dCacheHitPct : null,
     };
-    const sessionKv = kvLib?.resolveSessionKv
+    const matcherKv = kvLib?.resolveSessionKv
       ? kvLib.resolveSessionKv(sessionContext, catalog)
       : { matched: false, isBlank: !sessionContext.hasMessages, cacheHitPct: null, lastHitPct: null, source: 'none' };
+    const sessionKv = tv?.mergeExtensionIntoSessionKv
+      ? tv.mergeExtensionIntoSessionKv(matcherKv, sessionExt, sessionContext.isRemote ? 'cloud' : 'local')
+      : matcherKv;
+
+    // 已匹配会话目录补全上下文窗口上限（如 Opus 1M）与最近一轮上下文用量
+    if (!hasExplicitMax && sessionKv?.matched && typeof sessionKv.contextLimit === 'number' && sessionKv.contextLimit > 0) {
+      maxTokens = Math.max(1000, Math.round(sessionKv.contextLimit));
+      hasExplicitMax = true;
+      if (hasContextData && usedTokens > 0) usedPct = recomputeUsedPct();
+    }
+    if ((!hasContextData || usedTokens <= 0) && sessionKv?.matched && typeof sessionKv.lastContextTokens === 'number' && sessionKv.lastContextTokens > 0) {
+      usedTokens = Math.round(sessionKv.lastContextTokens);
+      usedPct = recomputeUsedPct();
+      hasContextData = true;
+      contextSource = 'catalog';
+      sessionContext.usedTokens = usedTokens;
+      sessionContext.hasContextData = true;
+    }
+    // 窗口刻度：实测上限为准；否则按模型推断（官方 Claude Code Opus 1M / 其余 Claude 200k 等，见 compact-advisor）
+    const contextScale = tv?.resolveContextScale
+      ? tv.resolveContextScale({
+          modelRaw: modelRaw || modelName,
+          agent: agentName,
+          maxTokens,
+          hasContextData,
+          measured: hasExplicitMax,
+          defaultTokens: defaultWindowTokens,
+        })
+      : null;
+    if (!hasExplicitMax && contextScale?.windowTokens && contextScale.windowTokens !== maxTokens) {
+      maxTokens = contextScale.windowTokens;
+      if (hasContextData && usedTokens > 0) usedPct = recomputeUsedPct();
+    }
 
     // 按需触发一次轻量 ?live=0 云端会话列表同步（零额度探测）：仅在远端未命中且云端快照陈旧 >15s 时单飞拉取
     if (
@@ -903,27 +1166,39 @@
 
     const cacheHitPct = typeof kvDisplay.barPct === 'number' ? kvDisplay.barPct : null;
 
-    // 仅从当前 sessionKey 专属桶读取实测 TTFT 与纯吐字 TPS，跨会话零串台
-    const liveTps = typeof streamMeta?.tps === 'number' && streamMeta.tps > 0 ? streamMeta.tps : null;
-    const liveTtftRaw = typeof streamMeta?.ttftRawSec === 'number' && streamMeta.ttftRawSec > 0 ? streamMeta.ttftRawSec : null;
-    const liveTtftVisible = typeof streamMeta?.ttftVisibleSec === 'number' && streamMeta.ttftVisibleSec > 0 ? streamMeta.ttftVisibleSec : null;
-    const liveTtft = liveTtftVisible ?? liveTtftRaw;
-    const hasLiveSpeed = Boolean(liveTps !== null || liveTtft !== null);
+    // 4.4) 会话阶段（同步中 / 待首轮 / 生成中 / 远端云端同步 / 远端未收录 / 本机待写入 / 已匹配）
+    const cloudSyncPending = tv?.isCloudSyncPending
+      ? tv.isCloudSyncPending({ lastRequestAt: lastCloudSyncRequestAt, cloudUpdatedAt: catalog.cloudUpdatedAt, nowMs: Date.now() })
+      : false;
+    const phase = tv?.classifySessionPhase
+      ? tv.classifySessionPhase({
+          hasIdentity: Boolean(liveSessionId || fiberState?.tabId || providerSessionId),
+          sessionKv,
+          isWorking: sessionContext.isWorking,
+          isRemote: sessionContext.isRemote,
+          settling: Boolean(scopeInfo.settling),
+          cloudSyncPending: Boolean(sessionContext.isRemote && cloudSyncPending),
+        })
+      : null;
+
+    // 4.5) 吞吐速率：严格只取当前会话作用域实测（协议 / DOM / 守护进程每会话扩展），
+    //      全局云端均值（usage.avgTps 为全渠道当日均值）绝不冒充本会话速率，仅作为标注清晰的参考注记
     const cloudAvgTps = typeof usage.avgTps === 'number' && usage.avgTps > 0 ? usage.avgTps : null;
     const cloudAvgTtft = typeof usage.avgTtftSec === 'number' && usage.avgTtftSec > 0 ? usage.avgTtftSec : null;
-    const effectiveTps = liveTps ?? cloudAvgTps;
-    const effectiveTtft = liveTtft ?? cloudAvgTtft;
-    const speedSourceLabel = streamLib?.formatStreamSourceLabel
-      ? streamLib.formatStreamSourceLabel(hasLiveSpeed ? streamMeta : null, Boolean(!hasLiveSpeed && (cloudAvgTps || cloudAvgTtft)))
-      : hasLiveSpeed
-      ? '实时观测 (估算)'
-      : cloudAvgTps || cloudAvgTtft
-      ? '云端均值'
-      : '待机';
+    const isWorkingNow = Boolean(streamMeta?.active || fiberState?.isWorking);
+    const speed = tv?.resolveSessionSpeed
+      ? tv.resolveSessionSpeed({
+          streamMeta,
+          ext: sessionExt,
+          suppressCarryover: Boolean(scopeInfo.suppressCarryover),
+          isWorking: isWorkingNow,
+          formatSourceLabel: (meta) =>
+            streamLib?.formatStreamSourceLabel ? streamLib.formatStreamSourceLabel(meta, false) : '实时观测 (估算)',
+        })
+      : resolveLegacySessionSpeed(streamMeta);
 
-    // 4) Compact 压缩顾问评估（按真实自动压缩红线、运行态静默、热缓存 >=90% 保护、按 sessionId 独立暂缓）
+    // 5) Compact 压缩顾问评估（按真实自动压缩红线、运行态静默、热缓存 >=90% 保护、按 sessionId 独立暂缓）
     const snoozeState = compactSnoozeStore?.get?.(sessionKey) || null;
-    const advisor = G.__orcaPrismCompactAdvisor;
     const effectiveUsed =
       compactTestOverride && Number.isFinite(Number(compactTestOverride.usedTokens))
         ? Number(compactTestOverride.usedTokens)
@@ -935,7 +1210,7 @@
     const effectiveWorking =
       compactTestOverride && typeof compactTestOverride.isWorking === 'boolean'
         ? compactTestOverride.isWorking
-        : Boolean(streamMeta?.active || fiberState?.isWorking);
+        : isWorkingNow;
     const effectiveCachePct =
       compactTestOverride && 'cacheHitPct' in compactTestOverride
         ? compactTestOverride.cacheHitPct
@@ -956,7 +1231,7 @@
           maxTokens: effectiveMaxTokens,
           modelRaw: effectiveModelRaw,
           modelName,
-          agent: fiberState?.agent || '',
+          agent: agentName,
           hasContextData: effectiveHasCtx,
           isWorking: effectiveWorking,
           cacheHitPct: effectiveCachePct,
@@ -965,51 +1240,234 @@
         })
       : { enabled: false, showBanner: false, pillTone: 'normal', refTone: 'ok', refLabel: '', refValue: '', pillTooltip: '' };
 
-    // 同步暴露标准上下文遥测对象给上游 2D/3D 元素周期表 MOD-02 OLED 副屏读取
+    // 6) 底栏 4 胶囊与浮层的分态展示模型（视图模型模块缺失时回退旧版等价展示）
+    const quotaChipText = formatTightestQuotaChip(activePool);
+    const quotaChipTitle = poolRouter()?.formatQuotaChipTitle?.(activePool) || '点击查看全部配额与手动刷新';
+    let views;
+    if (tv?.buildSpeedView && tv?.buildCacheView && tv?.buildContextView && tv?.buildQuotaChipView) {
+      const kvSrc = String(sessionKv?.source || '');
+      const breakdown =
+        sessionKv?.matched && tv.resolveCacheBreakdown
+          ? tv.resolveCacheBreakdown({
+              ext: kvSrc === 'protocol-live' || sessionExt?.sessionMatched === false ? null : sessionExt,
+              liveKv: kvSrc === 'protocol-live' ? streamMeta?.liveKv : null,
+              matchedEntry:
+                kvSrc === 'protocol-live' || kvSrc === 'daemon-session' ? null : tv.lookupCatalogEntry?.(catalog, sessionKv.matchedId),
+              matchedKv: kvSrc === 'protocol-live' || kvSrc === 'daemon-session' ? null : sessionKv,
+              family: tv.inferModelFamily?.(modelRaw || modelName, agentName) || '',
+            })
+          : null;
+      views = {
+        quota: tv.buildQuotaChipView({
+          pool: activePoolExists ? activePool : null,
+          poolId: activePoolId,
+          poolExists: activePoolExists,
+          chipText: quotaChipText,
+          chipTitle: quotaChipTitle,
+          refreshing: Boolean(quotaRefreshState.refreshing),
+          neverFetched: isQuotaSnapshotBooting(),
+          statusTone: poolRouter()?.resolvePoolStatusTag?.(activePool)?.tone || '',
+        }),
+        speed: tv.buildSpeedView(speed, { cloudAvgTps, cloudAvgTtftSec: cloudAvgTtft }),
+        cache: tv.buildCacheView({
+          sessionKv,
+          kvDisplay,
+          phase,
+          breakdown,
+          matchedSourceLabel: formatCacheSourceLabel(sessionKv, kvDisplay.source),
+        }),
+        ctx: tv.buildContextView({
+          usedTokens,
+          maxTokens,
+          usedPct,
+          hasContextData,
+          scale: contextScale,
+          thresholds: compactAdvice?.thresholds || null,
+          phase,
+        }),
+      };
+    } else {
+      views = buildLegacyTelemetryViews({
+        speed,
+        kvDisplay,
+        usedTokens,
+        maxTokens,
+        usedPct,
+        hasContextData,
+        quotaText: quotaChipText,
+        quotaTitle: quotaChipTitle,
+        pool: activePool,
+      });
+    }
+
+    // 同步暴露标准上下文遥测对象给上游 2D/3D 元素周期表 MOD-02 OLED 副屏读取（速率仅限本会话实测）
     G.__agPrismTelemetry = hasContextData
       ? {
           enabled: Boolean(config.enabled) && Boolean(config.telemetryBar),
           usedTokens,
           maxTokens,
           kvCacheRate: typeof cacheHitPct === 'number' ? cacheHitPct : undefined,
-          tps: typeof effectiveTps === 'number' ? effectiveTps : undefined,
+          tps: typeof speed.tps === 'number' ? speed.tps : undefined,
         }
       : { enabled: false };
 
     return {
       modelName,
       modelRaw,
-      agent: fiberState?.agent || '',
-      isWorking: Boolean(fiberState?.isWorking || streamMeta?.active),
+      agent: agentName,
+      provider: liveProviderKey,
+      isWorking: isWorkingNow,
       activePoolId,
       activePool,
+      activePoolExists,
+      ccProStatus: activePool?.id === 'cc-pro' ? activePool.ccProStatus || null : null,
+      ccProError: activePool?.id === 'cc-pro' ? activePool.ccProError || null : null,
       badge: resolvePeriodicBadge(modelRaw || modelName),
       usedTokens,
       maxTokens,
+      contextUsed: usedTokens,
+      contextMax: maxTokens,
+      contextMaxMeasured: hasExplicitMax,
       usedPct,
       hasContextData,
+      contextSource,
+      sessionMatched: Boolean(sessionKv?.matched),
       cacheHitPct,
+      cacheHit: cacheHitPct,
+      lastTurnCacheHit: typeof sessionKv?.lastHitPct === 'number' ? sessionKv.lastHitPct : null,
+      cacheSource: kvDisplay.source,
       cacheHitLabel: kvDisplay.label,
       cacheHitText: kvDisplay.valueText,
       cacheHitSource: kvDisplay.source,
       sessionKv,
       sessionContext,
       sessionKey,
+      conversationKey,
+      scopeInfo,
+      sessionExt,
+      phase,
       compactAdvice,
-      tps: effectiveTps,
-      tpsIsLive: Boolean(liveTps),
-      ttftSec: effectiveTtft,
-      ttftRawSec: liveTtftRaw,
-      ttftVisibleSec: liveTtftVisible,
-      speedSource: hasLiveSpeed ? streamMeta?.source || 'dom-observer' : cloudAvgTps || cloudAvgTtft ? 'cloud-avg' : 'idle',
-      speedSourceLabel,
+      tps: speed.tps,
+      tpsIsLive: Boolean(speed.isLive),
+      ttft: speed.ttftSec,
+      ttftSec: speed.ttftSec,
+      ttftRawSec: speed.ttftRawSec,
+      ttftVisibleSec: speed.ttftVisibleSec,
+      speedSource: speed.source,
+      speedSourceLabel: speed.sourceLabel,
+      speedState: speed.state,
+      cloudAvgTps,
+      cloudAvgTtftSec: cloudAvgTtft,
       streamQuality: streamMeta?.quality || 'idle',
-      streaming: Boolean(streamMeta?.active || fiberState?.isWorking),
+      streaming: isWorkingNow,
       stale: Boolean(telemetryPayload.stale),
       quotaFetchedAt: telemetryPayload.quotaFetchedAt || null,
       source: telemetryPayload.source || 'local-only',
+      views,
       modelBtn,
       ctxBtn,
+    };
+  }
+
+  /**
+   * 会话 / 模型 / 工作区切换回调：浮层标签自动跟随新作用域所用配额池（速率 / 缓存 / 上下文按新键重新取数）
+   */
+  function onConversationScopeChanged(info) {
+    lastConversationInfo = {
+      conversationKey: info.conversationKey,
+      generation: info.generation,
+      sessionChanged: Boolean(info.sessionChanged),
+      modelChanged: Boolean(info.modelChanged),
+      at: Date.now(),
+    };
+    vialUserPinnedTab = false;
+  }
+
+  /**
+   * 首次注入后额度快照尚未到达（仅限宽限期内），用于区分「加载中」与「不可用」
+   */
+  function isQuotaSnapshotBooting() {
+    if (telemetryPayload.quotaFetchedAt) return false;
+    if (telemetryPayload.source && telemetryPayload.source !== 'local-only') return false;
+    return Date.now() - RUNTIME_STARTED_AT < QUOTA_BOOT_LOADING_MS;
+  }
+
+  /**
+   * 视图模型模块缺失时的会话级速率回退（同样严禁回退全局云端均值）
+   */
+  function resolveLegacySessionSpeed(streamMeta) {
+    const tps = typeof streamMeta?.tps === 'number' && streamMeta.tps > 0 ? streamMeta.tps : null;
+    const raw = typeof streamMeta?.ttftRawSec === 'number' && streamMeta.ttftRawSec > 0 ? streamMeta.ttftRawSec : null;
+    const vis = typeof streamMeta?.ttftVisibleSec === 'number' && streamMeta.ttftVisibleSec > 0 ? streamMeta.ttftVisibleSec : null;
+    const has = tps !== null || raw !== null || vis !== null;
+    return {
+      tps,
+      ttftSec: vis ?? raw,
+      ttftRawSec: raw,
+      ttftVisibleSec: vis,
+      source: has ? streamMeta?.source || 'dom-observer' : 'idle',
+      sourceLabel: has
+        ? streamLib?.formatStreamSourceLabel
+          ? streamLib.formatStreamSourceLabel(streamMeta, false)
+          : '实时观测 (估算)'
+        : '待机',
+      state: has ? (streamMeta?.active && tps !== null ? 'live' : 'last') : 'idle',
+      isLive: Boolean(streamMeta?.active && tps !== null),
+      suppressed: false,
+    };
+  }
+
+  /**
+   * 视图模型模块缺失时的旧版等价展示模型
+   */
+  function buildLegacyTelemetryViews({ speed, kvDisplay, usedTokens, maxTokens, usedPct, hasContextData, quotaText, quotaTitle, pool }) {
+    const hasTps = typeof speed.tps === 'number' && speed.tps > 0;
+    const tpsText = hasTps ? `${speed.tps.toFixed(1)} tok/s` : '待机';
+    const ringPct = Math.max(0, Math.min(100, Math.round(usedPct || 0)));
+    const hasCache = typeof kvDisplay.barPct === 'number';
+    return {
+      quota: {
+        poolId: pool?.id || 'gemini',
+        kind: pool?.kind === 'balance' ? 'balance' : 'window',
+        family: '',
+        channel: '',
+        tag: '',
+        valueText: quotaText,
+        state: 'ok',
+        tone: 'ok',
+        title: quotaTitle,
+      },
+      speed: {
+        chip: { state: hasTps ? 'last' : 'idle', value: hasTps ? speed.tps.toFixed(1) : null, text: tpsText, title: '点击查看吞吐速率与首字延迟' },
+        tpsText,
+        badge: '',
+        badgeTone: 'idle',
+        cloudNote: '',
+      },
+      cache: {
+        matched: hasCache,
+        phase: '',
+        chip: hasCache
+          ? { state: 'value', text: `缓存 ${kvDisplay.barPct.toFixed(1)}%`, value: `${kvDisplay.barPct.toFixed(1)}%`, title: '点击查看本会话缓存命中详情' }
+          : { state: 'empty', text: '缓存 —', value: null, title: '点击查看本会话缓存命中详情' },
+        vialKey: kvDisplay.label,
+        vialValue: kvDisplay.valueText,
+        mini: null,
+      },
+      ctx: {
+        hasData: Boolean(hasContextData),
+        state: 'value',
+        ringPct,
+        pctText: `${ringPct}%`,
+        bigText: `${ringPct}% 已用 · ${100 - ringPct}% 剩余`,
+        rangeText: `${formatTokCompact(usedTokens)} / ${formatTokCompact(maxTokens)} tok`,
+        shortRange: `${formatTokCompact(usedTokens)} / ${formatTokCompact(maxTokens)}`,
+        scaleText: '',
+        scaleKnown: true,
+        tickPct: null,
+        tickTitle: '',
+        title: '点击展开上下文窗口与实体试管',
+      },
     };
   }
 
@@ -1020,10 +1478,22 @@
     for (const el of doc.querySelectorAll('.op-model-badge-wrap, .op-telemetry-strip, #' + VIAL_POPOVER_ID + ', #' + TELE_MINI_POPOVER_ID + ', #' + MASCOT_STAGE_ID + ', #orca-prism-effort-popover, #orca-prism-aura-layer, #orca-prism-top-sheen, #orca-prism-matrix-ripple-layer')) el.remove();
   }
 
+  function escapeHtmlAttr(text) {
+    return String(text ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
   /**
-   * 1:1 对齐上游 inline-fallback.js:518：在 5h 与周窗口中自动展示更紧（剩余百分比更低）的窗口
+   * 窗口池取最紧窗口百分比；余额型 Magpie API 池直接展示紧凑余额或 7 日实扣
    */
   function formatTightestQuotaChip(pool) {
+    const router = poolRouter();
+    if (router && typeof router.formatTightestQuotaChip === 'function') {
+      return router.formatTightestQuotaChip(pool);
+    }
     const h5Pct = pool?.available && typeof pool.h5?.remainingPct === 'number' ? pool.h5.remainingPct : null;
     const weekPct = pool?.available && typeof pool.weekly?.remainingPct === 'number' ? pool.weekly.remainingPct : null;
     if (h5Pct !== null && weekPct !== null) {
@@ -1133,20 +1603,32 @@
 
     if (strip) {
       const pool = data.activePool;
-      const quotaText = formatTightestQuotaChip(pool);
+      const views = data.views || {};
+      const qv = views.quota || { tag: '', valueText: formatTightestQuotaChip(pool), state: 'ok', tone: 'ok', title: '点击查看全部配额与手动刷新' };
+      const sv = views.speed?.chip || { state: 'idle', value: null, text: '待机', title: '点击查看吞吐速率与首字延迟' };
+      const cv = views.cache?.chip || { state: 'empty', text: '缓存 —', value: null, title: '点击查看本会话缓存命中详情' };
+      const ctxv = views.ctx || { hasData: Boolean(data.hasContextData), ringPct: Math.round(data.usedPct || 0), pctText: `${Math.round(data.usedPct || 0)}%`, title: '' };
 
-      const speedHtml =
-        typeof data.tps === 'number' && data.tps > 0
-          ? `<span class="op-tel-num">${data.tps.toFixed(1)}</span> <span class="op-tele-dim">tok/s</span>`
-          : `<span class="op-tele-dim">待机</span>`;
+      // ① 配额：窗口池前置渠道标签（CC Pro / Claude / Gemini / Codex），数值按松紧着色；余额池原文已含渠道缩写
+      const quotaHtml =
+        (qv.tag
+          ? `<span class="op-tele-pool-tag" data-family="${escapeHtmlAttr(qv.family || '')}" data-channel="${escapeHtmlAttr(qv.channel || '')}">${escapeHtmlAttr(qv.tag)}</span> `
+          : '') + `<span class="op-tele-quota-val">${escapeHtmlAttr(qv.valueText)}</span>`;
 
+      // ② 速率：仅本会话实测；生成中 / 待机以分态文案呈现，绝不借用全局均值
+      const speedHtml = sv.value
+        ? (sv.state === 'live' ? `<span class="op-tele-live-dot" aria-hidden="true"></span>` : '') +
+          `<span class="op-tel-num">${escapeHtmlAttr(sv.value)}</span> <span class="op-tele-dim">tok/s</span>`
+        : `<span class="op-tele-dim op-tele-state">${escapeHtmlAttr(sv.text)}</span>`;
+
+      // ③ 缓存：已匹配显示本会话命中率，否则显示阶段短语（待首轮 / 统计中 / 同步中 / 未收录 / 待同步）
       const cacheHtml =
-        typeof data.cacheHitPct === 'number'
-          ? `<span class="op-tele-dim">缓存</span> <span class="op-tel-num">${data.cacheHitPct.toFixed(1)}%</span>`
-          : `<span class="op-tele-dim">缓存 —</span>`;
+        cv.state === 'value' && cv.value
+          ? `<span class="op-tele-dim">缓存</span> <span class="op-tel-num">${escapeHtmlAttr(cv.value)}</span>`
+          : `<span class="op-tele-dim">缓存</span> <span class="op-tele-state">${escapeHtmlAttr(String(cv.text || '缓存 —').replace(/^缓存\s*/, '') || '—')}</span>`;
 
-      // 16×16 SVG 环形上下文进度条（圆弧半径 5.5，周长 34.56）
-      const ringPct = Math.max(0, Math.min(100, Math.round(data.usedPct || 0)));
+      // ④ 16×16 SVG 环形上下文进度条（圆弧半径 5.5，周长 34.56）；无统计时虚线空环 + 「—」
+      const ringPct = Math.max(0, Math.min(100, Math.round(ctxv.ringPct || 0)));
       const circumference = 2 * Math.PI * 5.5;
       const dashOffset = (circumference * (1 - ringPct / 100)).toFixed(2);
       const adv = data.compactAdvice;
@@ -1154,26 +1636,24 @@
         adv?.enabled && (adv.pillTone === 'warn' || adv.pillTone === 'urgent')
           ? adv.pillTone
           : 'false';
-      const ctxTitle =
-        adv?.enabled && adv.pillTooltip
-          ? `点击展开上下文窗口与实体试管 ｜ ${adv.pillTooltip}`
-          : '点击展开上下文窗口与实体试管';
+      const ctxBaseTitle = ctxv.title || '点击展开上下文窗口与实体试管';
+      const ctxTitle = adv?.enabled && adv.pillTooltip ? `${ctxBaseTitle} ｜ ${adv.pillTooltip}` : ctxBaseTitle;
 
       const exp = (k) => (activeTelemetryChip === k ? 'true' : 'false');
 
       const nextHtml =
-        `<button type="button" class="op-tele-chip op-tele-quota" data-tele-chip="quota" data-pool="${pool?.id || 'gemini'}" aria-expanded="${exp('quota')}" title="点击查看三池配额与手动刷新">${quotaText}</button>` +
+        `<button type="button" class="op-tele-chip op-tele-quota" data-tele-chip="quota" data-pool="${escapeHtmlAttr(data.activePoolId || pool?.id || 'gemini')}" data-pool-kind="${escapeHtmlAttr(qv.kind || pool?.kind || 'window')}" data-family="${escapeHtmlAttr(qv.family || '')}" data-state="${escapeHtmlAttr(qv.state || 'ok')}" data-tone="${escapeHtmlAttr(qv.tone || 'ok')}" aria-expanded="${exp('quota')}" title="${escapeHtmlAttr(qv.title)}">${quotaHtml}</button>` +
         `<span class="op-tel-sep op-tele-sep-speed" aria-hidden="true">·</span>` +
-        `<button type="button" class="op-tele-chip op-tele-item op-tele-speed" data-tele-chip="speed" data-tele="speed" aria-expanded="${exp('speed')}" title="点击查看吞吐速率与首字延迟">${speedHtml}</button>` +
+        `<button type="button" class="op-tele-chip op-tele-item op-tele-speed" data-tele-chip="speed" data-tele="speed" data-state="${escapeHtmlAttr(sv.state)}" aria-expanded="${exp('speed')}" title="${escapeHtmlAttr(sv.title)}">${speedHtml}</button>` +
         `<span class="op-tel-sep op-tele-sep-cache" aria-hidden="true">·</span>` +
-        `<button type="button" class="op-tele-chip op-tele-item op-tele-cache" data-tele-chip="cache" data-tele="cache" aria-expanded="${exp('cache')}" title="点击查看本会话缓存命中详情">${cacheHtml}</button>` +
+        `<button type="button" class="op-tele-chip op-tele-item op-tele-cache" data-tele-chip="cache" data-tele="cache" data-state="${escapeHtmlAttr(cv.state)}" aria-expanded="${exp('cache')}" title="${escapeHtmlAttr(cv.title)}">${cacheHtml}</button>` +
         `<span class="op-tel-sep" aria-hidden="true">·</span>` +
-        `<button type="button" class="op-tele-chip op-ctx-trigger ag-v2-ctx-trigger" data-tele-chip="ctx" data-warn="${warnTone}" aria-expanded="${exp('ctx')}" title="${ctxTitle}">` +
+        `<button type="button" class="op-tele-chip op-ctx-trigger ag-v2-ctx-trigger" data-tele-chip="ctx" data-warn="${warnTone}" data-ctx-state="${ctxv.hasData ? 'value' : 'empty'}" aria-expanded="${exp('ctx')}" title="${escapeHtmlAttr(ctxTitle)}">` +
         `<svg class="op-ring-svg ag-v2-ring-svg" viewBox="0 0 16 16" aria-hidden="true">` +
         `<circle class="op-ring-track" cx="8" cy="8" r="5.5" />` +
         `<circle class="op-ring-arc" cx="8" cy="8" r="5.5" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${dashOffset}" />` +
         `</svg>` +
-        `<span class="op-ctx-pct">${ringPct}%</span>` +
+        `<span class="op-ctx-pct">${escapeHtmlAttr(ctxv.pctText || `${ringPct}%`)}</span>` +
         `</button>`;
 
       if (strip.getAttribute('data-html') !== nextHtml) {
@@ -1192,6 +1672,11 @@
       const density = cardW < 460 ? 'compact' : cardW < 600 ? 'medium' : 'full';
       if (strip.getAttribute('data-density') !== density) {
         strip.setAttribute('data-density', density);
+      }
+      // 渠道标签仅在宽卡片展示，避免中窄窗口挤压模型按钮
+      const poolTagMode = cardW >= 640 ? 'show' : 'hide';
+      if (strip.getAttribute('data-pool-tag') !== poolTagMode) {
+        strip.setAttribute('data-pool-tag', poolTagMode);
       }
 
       // 同步 Compact 顾问警示色属性（绝不增加底栏宽度）
@@ -1214,7 +1699,10 @@
   let vialLastMs = 0;
   let vialActiveTab = 'gemini';
   let vialUserPinnedTab = false;
+  // 最近一次渲染时当前会话实际路由到的配额池（用于标签「当前会话」标记）
+  let lastRoutedPoolId = '';
   let vialCurrentAnchor = null;
+  let vialLastHeight = 0;
   let teleMiniPopoverEl = null;
   let teleMiniKind = 'speed';
   let teleMiniAnchor = null;
@@ -1263,8 +1751,14 @@
           </div>
         </div>
         <div class="op-vial-big" data-v="bigPct">0% 已用 · 100% 剩余</div>
-        <div class="op-vial-sub" data-v="tokRange">0 / 512k tok</div>
-        <div class="op-vial-bar-track"><div class="op-vial-bar-fill" data-v="ctxBar" style="width:0%"></div></div>
+        <div class="op-vial-sub">
+          <span class="op-vial-sub-range" data-v="tokRange">0 / 512k tok</span>
+          <span class="op-vial-scale-chip" data-v="ctxScale" data-known="0">512k 窗口</span>
+        </div>
+        <div class="op-vial-bar-track op-vial-ctx-track">
+          <div class="op-vial-bar-fill" data-v="ctxBar" style="width:0%"></div>
+          <span class="op-vial-ctx-tick" data-v="ctxTick" data-show="0" aria-hidden="true"></span>
+        </div>
         <div class="op-vial-meta-line">
           <span data-v="perfMeta">TTFT — · TPS —</span>
           <span data-v="tokShort">0 / 512k</span>
@@ -1286,36 +1780,35 @@
         </div>
         <div class="op-vial-kv">
           <div class="op-vial-kv-row"><span class="op-vial-kv-k">当前模型</span><span class="op-vial-kv-v" data-v="model">—</span></div>
-          <div class="op-vial-kv-row"><span class="op-vial-kv-k" data-v="h5Key">5h 配额</span><span class="op-vial-kv-v" data-v="h5">—</span></div>
-          <div class="op-vial-kv-row"><span class="op-vial-kv-k" data-v="weekKey">周配额</span><span class="op-vial-kv-v" data-v="week">—</span></div>
+          <div class="op-vial-kv-row" data-v="h5Row"><span class="op-vial-kv-k" data-v="h5Key">5h 配额</span><span class="op-vial-kv-v" data-v="h5">—</span></div>
+          <div class="op-vial-kv-row" data-v="weekRow"><span class="op-vial-kv-k" data-v="weekKey">周配额</span><span class="op-vial-kv-v" data-v="week">—</span></div>
           <div class="op-vial-kv-row"><span class="op-vial-kv-k">吞吐速率</span><span class="op-vial-kv-v" data-v="speed">待机</span></div>
           <div class="op-vial-kv-row"><span class="op-vial-kv-k" data-v="cacheKey">缓存命中</span><span class="op-vial-kv-v" data-v="cache">—</span></div>
         </div>
         <div class="op-vial-quota-head">
           <div class="op-vial-quota-left">
-            <span data-v="poolName">Gemini</span>
+            <span class="op-vial-pool-name" data-v="poolName">Gemini</span>
+            <span class="op-vial-pool-channel" data-v="poolChannel" data-channel="agy" data-family="gemini">AGY 渠道</span>
             <span class="op-vial-status-tag" data-v="poolTag">充裕</span>
             <span class="op-vial-stale-tag" data-v="staleTag" data-show="0">缓存</span>
           </div>
-          <div class="op-vial-tabs" role="tablist">
-            <button type="button" class="op-vial-tab" data-tab="gemini" data-active="1">Gemini</button>
-            <button type="button" class="op-vial-tab" data-tab="claude" data-active="0">Claude</button>
-            <button type="button" class="op-vial-tab" data-tab="codex" data-active="0">Codex</button>
-          </div>
+          <div class="op-vial-tabs" role="tablist" aria-label="配额渠道" data-v="tabs"></div>
+          <div class="op-vial-route-note" data-v="routeNote" data-show="0" data-tone="info" data-action=""></div>
         </div>
-        <div class="op-vial-qrow">
-          <span class="op-vial-qlabel">5h窗口</span>
+        <div class="op-vial-qrow" data-v="qRow1">
+          <span class="op-vial-qlabel" data-v="qLabel1">5h窗口</span>
           <div class="op-vial-bar-track"><div class="op-vial-bar-fill op-vial-qfill" data-v="h5Bar" style="width:0%"></div></div>
-          <span class="op-vial-qval" data-v="h5Val">—</span>
+          <span class="op-vial-qval-wrap"><span class="op-vial-qval" data-v="h5Val">—</span><span class="op-vial-qsub" data-v="h5Sub"></span></span>
         </div>
-        <div class="op-vial-qrow">
-          <span class="op-vial-qlabel">周额度</span>
+        <div class="op-vial-qrow" data-v="qRow2">
+          <span class="op-vial-qlabel" data-v="qLabel2">周额度</span>
           <div class="op-vial-bar-track"><div class="op-vial-bar-fill op-vial-qfill" data-v="weekBar" style="width:0%"></div></div>
-          <span class="op-vial-qval" data-v="weekVal">—</span>
+          <span class="op-vial-qval-wrap"><span class="op-vial-qval" data-v="weekVal">—</span><span class="op-vial-qsub" data-v="weekSub"></span></span>
         </div>
+        <div class="op-vial-pool-empty" data-v="poolEmpty" data-show="0" data-tone="muted" role="status"></div>
         <div class="op-vial-quota-foot">
           <span class="op-vial-quota-time" data-v="quotaTime" data-tone="stale">缓存 · 点↻查最新</span>
-          <button type="button" class="op-vial-refresh-btn" data-v="refreshBtn" data-refreshing="0" aria-busy="false" title="手动刷新最新 Gemini / Claude / Codex 实时额度 · 同步云端缓存">
+          <button type="button" class="op-vial-refresh-btn" data-v="refreshBtn" data-refreshing="0" aria-busy="false" title="手动刷新全部订阅与 Magpie 实时配额 · 同步云端缓存">
             <svg class="op-vial-refresh-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               <path d="M13.5 2.75v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -1336,6 +1829,11 @@
       const refreshBtn = ev.target?.closest?.('.op-vial-refresh-btn');
       if (refreshBtn) {
         requestManualQuotaRefresh();
+        return;
+      }
+      const routeNote = ev.target?.closest?.('.op-vial-route-note[data-action="follow"]');
+      if (routeNote) {
+        followRoutedPoolTab();
         return;
       }
       const tabBtn = ev.target?.closest?.('.op-vial-tab');
@@ -1362,6 +1860,31 @@
       }
     });
 
+    // 路由提示条支持键盘 Enter / Space 切回当前会话所用池
+    pop.addEventListener('keydown', (ev) => {
+      // 渠道标签条 roving tabindex：← → Home End 切换并聚焦
+      const tabBtn = ev.target?.closest?.('.op-vial-tab');
+      if (tabBtn && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
+        const tabs = [...pop.querySelectorAll('.op-vial-tab')];
+        const idx = tabs.indexOf(tabBtn);
+        if (idx < 0 || !tabs.length) return;
+        const nextIdx =
+          ev.key === 'Home' ? 0 : ev.key === 'End' ? tabs.length - 1 : (idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        ev.preventDefault();
+        ev.stopPropagation();
+        vialUserPinnedTab = true;
+        setVialActiveTab(tabs[nextIdx].getAttribute('data-tab') || 'gemini');
+        pop.querySelector(`.op-vial-tab[data-tab="${CSS.escape(tabs[nextIdx].getAttribute('data-tab') || '')}"]`)?.focus?.();
+        return;
+      }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const routeNote = ev.target?.closest?.('.op-vial-route-note[data-action="follow"]');
+      if (!routeNote) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      followRoutedPoolTab();
+    });
+
     doc.body.appendChild(pop);
     vialPopoverEl = pop;
 
@@ -1378,7 +1901,7 @@
             isDark: effectiveSurface.dark,
             lightPreset: effectiveSurface.lightPreset,
             accentTone: config.accentTone || 'follow',
-            camp: vialActiveTab === 'claude' ? 'claude' : 'gemini',
+            camp: vialActiveTab === 'claude' || vialActiveTab === 'cc-pro' || vialActiveTab === 'magpie:claude' ? 'claude' : 'gemini',
             critical: d.usedPct >= 85,
             fill: Math.max(0.06, Math.min(0.95, d.usedPct / 100 || 0.08)),
             maxTokens: d.maxTokens || 512_000,
@@ -1696,16 +2219,95 @@
     }, 2200);
   }
 
+  function scrollActiveTabIntoView(pop, smooth = false) {
+    if (!pop || pop.getAttribute('data-open') !== '1') return;
+    const activeBtn = pop.querySelector('.op-vial-tab[data-active="1"]');
+    if (!activeBtn || typeof activeBtn.scrollIntoView !== 'function') return;
+    try {
+      activeBtn.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+    } catch {}
+  }
+
+  function syncVialTabs(pop, activePoolId, { smoothScroll = false, routedPoolId = '' } = {}) {
+    if (!pop) return;
+    const tabsEl = pop.querySelector('[data-v="tabs"]') || pop.querySelector('.op-vial-tabs');
+    if (!tabsEl) return;
+    const order = getOrderedPoolIds();
+    const pools = telemetryPayload.pools || {};
+    const tv = telemetryView();
+    const tabModels = tv?.buildPoolTabs
+      ? tv.buildPoolTabs(pools, order, { routedPoolId, selectedPoolId: activePoolId })
+      : order
+          .filter((id) => pools[id])
+          .map((id) => {
+            const p = pools[id] || {};
+            return {
+              id,
+              label: p.tabLabel || p.label || id,
+              kind: p.kind === 'balance' ? 'balance' : 'window',
+              family: '',
+              channel: '',
+              current: id === routedPoolId,
+              title: p.provider || p.label || p.tabLabel || id,
+            };
+          });
+    const sig = tabModels.map((t) => `${t.id}:${t.label}:${t.kind}:${t.family}:${t.channel}`).join('|');
+    if (tabsEl.getAttribute('data-sig') !== sig) {
+      tabsEl.setAttribute('data-sig', sig);
+      tabsEl.innerHTML = tabModels
+        .map(
+          (t) =>
+            `<button type="button" class="op-vial-tab" role="tab" data-tab="${escapeHtmlAttr(t.id)}" data-kind="${t.kind === 'balance' ? 'balance' : 'window'}" data-family="${escapeHtmlAttr(t.family || '')}" data-channel="${escapeHtmlAttr(t.channel || '')}" data-current="0" data-active="0" aria-selected="false" title="${escapeHtmlAttr(t.title)}">` +
+            `<span class="op-vial-tab-dot" aria-hidden="true"></span><span class="op-vial-tab-label">${escapeHtmlAttr(t.label)}</span>` +
+            `</button>`
+        )
+        .join('');
+    }
+    // 超过 6 个渠道时收紧内距并隐藏圆点，保证单行不换行（溢出时横向滚动）
+    const dense = tabModels.length >= 7 ? '1' : '0';
+    if (tabsEl.getAttribute('data-dense') !== dense) tabsEl.setAttribute('data-dense', dense);
+    const titleById = new Map(tabModels.map((t) => [t.id, t.title]));
+    const prevTab = pop.getAttribute('data-pool');
+    pop.setAttribute('data-pool', activePoolId);
+    for (const b of tabsEl.querySelectorAll('.op-vial-tab')) {
+      const id = b.getAttribute('data-tab');
+      const isAct = id === activePoolId;
+      const isCur = Boolean(routedPoolId) && id === routedPoolId;
+      if (b.getAttribute('data-active') !== (isAct ? '1' : '0')) b.setAttribute('data-active', isAct ? '1' : '0');
+      if (b.getAttribute('aria-selected') !== (isAct ? 'true' : 'false')) b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      if (b.getAttribute('data-current') !== (isCur ? '1' : '0')) b.setAttribute('data-current', isCur ? '1' : '0');
+      b.tabIndex = isAct ? 0 : -1;
+      const nextTitle = titleById.get(id);
+      if (nextTitle && b.title !== nextTitle) b.title = nextTitle;
+    }
+    if (prevTab !== activePoolId) {
+      scrollActiveTabIntoView(pop, smoothScroll);
+    }
+  }
+
+  /**
+   * 路由提示条「点此切回」：解除手动钉选，浮层标签回到当前会话实际所用配额池
+   */
+  function followRoutedPoolTab() {
+    vialUserPinnedTab = false;
+    renderVialPopoverData();
+    scrollActiveTabIntoView(vialPopoverEl, true);
+    vialInstance?.agitate?.(0.8);
+  }
+
   function setVialActiveTab(poolId) {
-    const normalized = poolId === 'claude' || poolId === 'codex' ? poolId : 'gemini';
+    const pools = telemetryPayload.pools || {};
+    const normalized = poolId && pools[poolId] ? poolId : 'gemini';
     vialActiveTab = normalized;
     if (vialPopoverEl) {
-      vialPopoverEl.setAttribute('data-pool', normalized);
-      for (const b of vialPopoverEl.querySelectorAll('.op-vial-tab')) {
-        b.setAttribute('data-active', b.getAttribute('data-tab') === normalized ? '1' : '0');
-      }
+      syncVialTabs(vialPopoverEl, normalized, { smoothScroll: true, routedPoolId: lastRoutedPoolId });
     }
     renderVialPopoverData();
+    scrollActiveTabIntoView(vialPopoverEl, true);
   }
 
   function renderVialPopoverData() {
@@ -1713,36 +2315,65 @@
     const pop = ensureVialPopover();
     if (!pop) return;
     const d = collectLiveTelemetry(currentComposerEl);
-    if (!vialUserPinnedTab && vialActiveTab !== d.activePoolId) {
-      vialActiveTab = d.activePoolId;
-      pop.setAttribute('data-pool', vialActiveTab);
-      for (const b of pop.querySelectorAll('.op-vial-tab')) {
-        b.setAttribute('data-active', b.getAttribute('data-tab') === vialActiveTab ? '1' : '0');
-      }
+    const pools = telemetryPayload.pools || {};
+    const routedPoolId = pools[d.activePoolId] ? d.activePoolId : '';
+    lastRoutedPoolId = routedPoolId;
+    if (!vialUserPinnedTab) {
+      vialActiveTab = routedPoolId || (pools[vialActiveTab] ? vialActiveTab : 'gemini');
+    } else if (!pools[vialActiveTab]) {
+      vialActiveTab = routedPoolId || 'gemini';
     }
+    syncVialTabs(pop, vialActiveTab, { routedPoolId });
 
     const setT = (k, val) => {
       const el = pop.querySelector(`[data-v="${k}"]`);
-      if (el) el.textContent = val;
+      if (el && el.textContent !== val) el.textContent = val;
+    };
+    const setAttr = (el, k, v) => {
+      if (el && el.getAttribute(k) !== v) el.setAttribute(k, v);
     };
 
-    const remainPct = Math.max(0, 100 - d.usedPct);
-    const usedStr = formatTokCompact(d.usedTokens);
-    const maxStr = formatTokCompact(d.maxTokens);
+    const views = d.views || {};
+    const ctxv = views.ctx || {};
+    const spv = views.speed || {};
+    const cav = views.cache || {};
 
-    setT('pct', `${d.usedPct}%`);
-    setT('bigPct', `${d.usedPct}% 已用 · ${remainPct}% 剩余`);
-    setT('tokRange', `${usedStr} / ${maxStr} tok`);
-    setT('tokShort', `${usedStr} / ${maxStr}`);
+    // 上下文：无统计时显示阶段文案与按模型推断的窗口刻度（Claude 200k / 1M），并标注自动压缩刻线
+    pop.setAttribute('data-ctx-state', ctxv.hasData ? 'value' : 'empty');
+    setT('pct', ctxv.pctText || `${d.usedPct}%`);
+    setT('bigPct', ctxv.bigText || `${d.usedPct}% 已用 · ${Math.max(0, 100 - d.usedPct)}% 剩余`);
+    setT('tokRange', ctxv.rangeText || `${formatTokCompact(d.usedTokens)} / ${formatTokCompact(d.maxTokens)} tok`);
+    setT('tokShort', ctxv.shortRange || `${formatTokCompact(d.usedTokens)} / ${formatTokCompact(d.maxTokens)}`);
     setT('model', d.modelName || '—');
+    const scaleEl = pop.querySelector('[data-v="ctxScale"]');
+    if (scaleEl) {
+      setT('ctxScale', ctxv.scaleText || '');
+      setAttr(scaleEl, 'data-known', ctxv.scaleKnown ? '1' : '0');
+      setAttr(scaleEl, 'data-show', ctxv.scaleText ? '1' : '0');
+      scaleEl.title = ctxv.scaleKnown
+        ? '当前会话实测上下文窗口'
+        : '尚无实测窗口：按模型推断（Claude 默认 200k，模型标识含 1M 时按 1M）';
+    }
+    const tickEl = pop.querySelector('[data-v="ctxTick"]');
+    if (tickEl) {
+      const showTick = typeof ctxv.tickPct === 'number' && ctxv.tickPct > 0 && ctxv.tickPct < 100;
+      setAttr(tickEl, 'data-show', showTick ? '1' : '0');
+      if (showTick) {
+        tickEl.style.left = `${ctxv.tickPct}%`;
+        tickEl.title = ctxv.tickTitle || '';
+      }
+    }
 
-    const tpsText = typeof d.tps === 'number' && d.tps > 0 ? `${d.tps.toFixed(1)} tok/s` : '待机';
+    // 速率：严格本会话作用域；切会话 / 切模型后上一作用域的数值绝不残留
+    const tpsText = spv.tpsText || (typeof d.tps === 'number' && d.tps > 0 ? `${d.tps.toFixed(1)} tok/s` : '待机');
     const hasSplitTtft =
       typeof d.ttftRawSec === 'number' &&
       typeof d.ttftVisibleSec === 'number' &&
       d.ttftVisibleSec - d.ttftRawSec >= 0.08;
     const ttftText = typeof d.ttftSec === 'number' && d.ttftSec > 0 ? `${d.ttftSec.toFixed(2)}s` : '—';
     setT('leftFoot', tpsText);
+    const leftFootEl = pop.querySelector('[data-v="leftFoot"]');
+    setAttr(leftFootEl, 'data-state', spv.chip?.state || 'idle');
     setT(
       'perfMeta',
       hasSplitTtft
@@ -1763,8 +2394,12 @@
         ? `首包 ${d.ttftRawSec.toFixed(2)}s · 首正文 ${d.ttftVisibleSec.toFixed(2)}s · ${tpsText}（${d.speedSourceLabel}）`
         : `${tpsText} · TTFT ${ttftText}（${d.speedSourceLabel}）`;
     }
-    setT('cacheKey', d.cacheHitLabel || '缓存命中');
-    setT('cache', d.cacheHitText || '—');
+    // 缓存：已匹配显示本会话累计与末轮；未匹配以阶段文案替代生硬的「—」，全局 7 日兜底保持明确标注
+    setT('cacheKey', cav.vialKey || d.cacheHitLabel || '缓存命中');
+    setT('cache', cav.vialValue || d.cacheHitText || '—');
+    const cacheValEl = pop.querySelector('[data-v="cache"]');
+    setAttr(cacheValEl, 'data-state', cav.matched ? 'value' : 'empty');
+    if (cacheValEl) cacheValEl.title = cav.chip?.title || '';
 
     // 更新 Compact 压缩顾问参考线与提醒卡片（关闭总开关或单开关时彻底隐藏）
     const adv = d.compactAdvice;
@@ -1789,40 +2424,118 @@
       }
     }
 
-    // 严格按当前选中的 Tab 渲染该池的真实 5h / 周剩余配额，彻底杜绝跨池串联！
+    // 严格按当前选中的 Tab 渲染该池的真实配额（窗口型 vs 余额型），彻底杜绝跨池串联！
     const selectedPool = getPoolData(vialActiveTab);
-    const poolTitle = selectedPool.label || (vialActiveTab === 'claude' ? 'Claude' : vialActiveTab === 'codex' ? 'Codex' : 'Gemini');
-    const h5Str = selectedPool.available ? formatQuotaWindowText(selectedPool.h5) : '暂不可用';
-    const weekStr = selectedPool.available ? formatQuotaWindowText(selectedPool.weekly) : '暂不可用';
+    const router = poolRouter();
+    const vm = router?.buildPoolCardViewModel
+      ? router.buildPoolCardViewModel(selectedPool, formatQuotaWindowText)
+      : {
+          mode: 'window',
+          poolTitle: selectedPool.label || 'Gemini',
+          providerTitle: selectedPool.provider || selectedPool.label || 'Gemini',
+          statusTag: { text: '离线', tone: 'warn' },
+          kvRow1: { key: '5h 配额', value: selectedPool.available ? formatQuotaWindowText(selectedPool.h5) : '暂不可用', title: '' },
+          kvRow2: { key: '周配额', value: selectedPool.available ? formatQuotaWindowText(selectedPool.weekly) : '暂不可用', title: '' },
+          barRow1: { label: '5h窗口', value: '—', subValue: '', pct: 0, barStyle: 'window', title: '' },
+          barRow2: { label: '周额度', value: '—', subValue: '', pct: 0, barStyle: 'window', title: '' },
+        };
 
-    setT('h5Key', `5h 配额 (${poolTitle})`);
-    setT('weekKey', `周配额 (${poolTitle})`);
-    setT('h5', h5Str);
-    setT('week', weekStr);
-    setT('h5Val', h5Str);
-    setT('weekVal', weekStr);
-    setT('poolName', selectedPool.provider || poolTitle);
+    pop.setAttribute('data-pool-mode', vm.mode);
+    setT('h5Key', vm.kvRow1.key);
+    setT('weekKey', vm.kvRow2.key);
+    setT('h5', vm.kvRow1.value);
+    setT('week', vm.kvRow2.value);
+    setT('qLabel1', vm.barRow1.label);
+    setT('qLabel2', vm.barRow2.label);
+    setT('h5Val', vm.barRow1.value);
+    setT('weekVal', vm.barRow2.value);
+    setT('h5Sub', vm.barRow1.subValue || '');
+    setT('weekSub', vm.barRow2.subValue || '');
+    setT('poolName', vm.providerTitle);
 
-    const h5Num = selectedPool.h5?.remainingPct;
-    const weekNum = selectedPool.weekly?.remainingPct;
-    const validNums = [h5Num, weekNum].filter((x) => typeof x === 'number' && Number.isFinite(x));
-    const minPoolPct = validNums.length ? Math.min(...validNums) : null;
+    // 渠道副标题徽章：一眼区分 Claude（AGY 渠道共享池）与 CC Pro（Claude 官方订阅）等全部渠道
+    const tv = telemetryView();
+    const selectedExists = Boolean(pools[vialActiveTab]);
+    const channelDesc = tv?.describePoolChannel ? tv.describePoolChannel(selectedExists ? selectedPool : null, vialActiveTab) : null;
+    const channelEl = pop.querySelector('[data-v="poolChannel"]');
+    if (channelEl) {
+      setAttr(channelEl, 'data-show', channelDesc ? '1' : '0');
+      if (channelDesc) {
+        setT('poolChannel', channelDesc.badge);
+        setAttr(channelEl, 'data-channel', channelDesc.channel);
+        setAttr(channelEl, 'data-family', channelDesc.family);
+        channelEl.title = channelDesc.tooltip;
+      }
+    }
+    setAttr(pop, 'data-pool-family', channelDesc?.family || '');
+
+    // 路由提示条：手动选中其他池时提示当前会话所用池（可点切回）；Claude Code 未获取 CC Pro 时如实提示
+    const routeEl = pop.querySelector('[data-v="routeNote"]');
+    if (routeEl) {
+      const note = tv?.describeRouteNote
+        ? tv.describeRouteNote({ routedPoolId, selectedPoolId: vialActiveTab, pools, agent: d.agent })
+        : { show: false, action: '', tone: 'info', text: '' };
+      setAttr(routeEl, 'data-show', note.show ? '1' : '0');
+      setAttr(routeEl, 'data-tone', note.tone || 'info');
+      setAttr(routeEl, 'data-action', note.action || '');
+      if (note.action === 'follow') {
+        setAttr(routeEl, 'role', 'button');
+        setAttr(routeEl, 'tabindex', '0');
+      } else {
+        routeEl.removeAttribute('role');
+        routeEl.removeAttribute('tabindex');
+      }
+      setT('routeNote', note.text || '');
+    }
+
+    // 选中池空态 / 未配置提示（加载中 / 待读取 / 未接入 / 不可用）
+    const emptyEl = pop.querySelector('[data-v="poolEmpty"]');
+    const emptyState = tv?.describePoolEmptyState
+      ? tv.describePoolEmptyState(selectedExists ? selectedPool : null, {
+          poolId: vialActiveTab,
+          refreshing: Boolean(quotaRefreshState.refreshing),
+          neverFetched: isQuotaSnapshotBooting(),
+        })
+      : { show: false, tone: 'ok', text: '' };
+    if (emptyEl) {
+      setAttr(emptyEl, 'data-show', emptyState.show ? '1' : '0');
+      setAttr(emptyEl, 'data-tone', emptyState.tone || 'muted');
+      setT('poolEmpty', emptyState.text || '');
+    }
+    setAttr(pop, 'data-pool-empty', emptyState.show ? '1' : '0');
+
+    const h5RowEl = pop.querySelector('[data-v="h5Row"]');
+    const weekRowEl = pop.querySelector('[data-v="weekRow"]');
+    const qRow1El = pop.querySelector('[data-v="qRow1"]');
+    const qRow2El = pop.querySelector('[data-v="qRow2"]');
+    const h5El = pop.querySelector('[data-v="h5"]');
+    const weekEl = pop.querySelector('[data-v="week"]');
+    if (h5RowEl) h5RowEl.title = vm.kvRow1.title || '';
+    if (h5El) h5El.title = vm.kvRow1.title || '';
+    if (weekRowEl) weekRowEl.title = vm.kvRow2.title || '';
+    if (weekEl) weekEl.title = vm.kvRow2.title || '';
+    if (qRow1El) qRow1El.title = vm.barRow1.title || '';
+    if (qRow2El) qRow2El.title = vm.barRow2.title || '';
 
     const tagEl = pop.querySelector('[data-v="poolTag"]');
     if (tagEl) {
-      if (minPoolPct === null) {
-        tagEl.textContent = '离线';
-        tagEl.setAttribute('data-tone', 'warn');
-      } else if (minPoolPct >= 60) {
-        tagEl.textContent = '充裕';
-        tagEl.setAttribute('data-tone', 'ok');
-      } else if (minPoolPct >= 25) {
-        tagEl.textContent = '适中';
-        tagEl.setAttribute('data-tone', 'warn');
-      } else {
-        tagEl.textContent = '紧张';
-        tagEl.setAttribute('data-tone', 'danger');
+      // 延迟读取 / 占位池如实标注「待读取 / 未获取」，避免与底栏胶囊状态矛盾地显示「离线」
+      let tagText = vm.statusTag.text;
+      let tagTone = vm.statusTag.tone;
+      if (selectedExists && !selectedPool.available) {
+        if (quotaRefreshState.refreshing) {
+          tagText = '同步中';
+          tagTone = 'warn';
+        } else if (selectedPool.readDeferred) {
+          tagText = '待读取';
+          tagTone = 'warn';
+        } else if (selectedPool.placeholder) {
+          tagText = '未获取';
+          tagTone = 'warn';
+        }
       }
+      if (tagEl.textContent !== tagText) tagEl.textContent = tagText;
+      tagEl.setAttribute('data-tone', tagTone);
     }
 
     const staleEl = pop.querySelector('[data-v="staleTag"]');
@@ -1841,7 +2554,7 @@
       if (quotaRefreshState.refreshing) {
         timeEl.setAttribute('data-tone', 'loading');
         timeEl.textContent = fetchedHm ? `实测 ${fetchedHm} · 刷新中…` : '正在同步云端最新额度…';
-        timeEl.title = '正在请求云端实时三池额度（最长约 45 秒）';
+        timeEl.title = '正在请求云端实时全池配额（最长约 45 秒）';
       } else if (quotaRefreshState.error) {
         timeEl.setAttribute('data-tone', 'error');
         timeEl.textContent = quotaRefreshState.error;
@@ -1857,7 +2570,7 @@
       } else {
         timeEl.setAttribute('data-tone', 'stale');
         timeEl.textContent = '缓存 · 点↻查最新';
-        timeEl.title = '当前无最新实时快照，点击右侧刷新按钮拉取云端三池额度';
+        timeEl.title = '当前无最新实时快照，点击右侧刷新按钮拉取全部配额';
       }
     }
     if (refreshBtn) {
@@ -1871,14 +2584,30 @@
     }
 
     const ctxBar = pop.querySelector('[data-v="ctxBar"]');
-    if (ctxBar) ctxBar.style.width = `${Math.max(2, d.usedPct)}%`;
+    if (ctxBar) ctxBar.style.width = ctxv.hasData === false ? '0%' : `${Math.max(2, d.usedPct)}%`;
     const h5Bar = pop.querySelector('[data-v="h5Bar"]');
-    if (h5Bar) h5Bar.style.width = `${typeof h5Num === 'number' ? Math.max(0, Math.min(100, h5Num)) : 0}%`;
+    if (h5Bar) {
+      h5Bar.style.width = `${vm.barRow1.pct}%`;
+      h5Bar.setAttribute('data-bar-style', vm.barRow1.barStyle || 'window');
+    }
     const weekBar = pop.querySelector('[data-v="weekBar"]');
-    if (weekBar) weekBar.style.width = `${typeof weekNum === 'number' ? Math.max(0, Math.min(100, weekNum)) : 0}%`;
+    if (weekBar) {
+      weekBar.style.width = `${vm.barRow2.pct}%`;
+      weekBar.setAttribute('data-bar-style', vm.barRow2.barStyle || 'window');
+    }
 
     if (vialInstance) {
       vialInstance.setLevel(Math.max(0.06, Math.min(0.95, d.usedPct / 100 || 0.08)));
+    }
+
+    if (pop.getAttribute('data-open') === '1') {
+      const liveAnchor = resolveLiveAnchor(vialCurrentAnchor, activeTelemetryChip);
+      const h = pop.offsetHeight || 0;
+      if (liveAnchor && (liveAnchor !== vialCurrentAnchor || h !== vialLastHeight)) {
+        vialCurrentAnchor = liveAnchor;
+        vialLastHeight = h;
+        positionVialPopover(pop, vialCurrentAnchor);
+      }
     }
   }
 
@@ -1906,8 +2635,12 @@
     pop.setAttribute('data-kind', 'speed');
     pop.setAttribute('data-orca-prism-ignore', '1');
     pop.innerHTML = `
-      <div class="op-mini-title" data-m="title">吞吐速率</div>
+      <div class="op-mini-head">
+        <div class="op-mini-title" data-m="title">吞吐速率</div>
+        <span class="op-mini-badge" data-m="badge" data-tone="idle" data-show="0"></span>
+      </div>
       <div class="op-mini-rows" data-m="rows"></div>
+      <div class="op-mini-note" data-m="note" data-show="0"></div>
     `;
     pop.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1929,52 +2662,99 @@
     pop.setAttribute('data-kind', teleMiniKind);
     const titleEl = pop.querySelector('[data-m="title"]');
     const rowsEl = pop.querySelector('[data-m="rows"]');
+    const badgeEl = pop.querySelector('[data-m="badge"]');
+    const noteEl = pop.querySelector('[data-m="note"]');
     if (!titleEl || !rowsEl) return;
+    const views = d.views || {};
+
+    const rowHtml = (label, key, value, { muted = false, empty = false } = {}) =>
+      `<div class="op-mini-row"><span class="op-mini-k">${escapeHtmlAttr(label)}</span>` +
+      `<span class="op-mini-v${muted ? ' op-mini-v-muted' : ''}" data-mk="${escapeHtmlAttr(key)}"${empty ? ' data-empty="1"' : ''}>${escapeHtmlAttr(value)}</span></div>`;
+
+    let htmlStr = '';
+    let badge = { text: '', tone: 'idle' };
+    let noteLines = [];
 
     if (teleMiniKind === 'speed') {
+      const spv = views.speed || {};
       const hasSplitTtft =
         typeof d.ttftRawSec === 'number' &&
         typeof d.ttftVisibleSec === 'number' &&
         d.ttftVisibleSec - d.ttftRawSec >= 0.08;
       const ttftText = typeof d.ttftSec === 'number' && d.ttftSec > 0 ? `${d.ttftSec.toFixed(2)}s` : '—';
-      const tpsText = typeof d.tps === 'number' && d.tps > 0 ? `${d.tps.toFixed(1)} tok/s` : '待机';
+      const tpsText = spv.tpsText || (typeof d.tps === 'number' && d.tps > 0 ? `${d.tps.toFixed(1)} tok/s` : '待机');
       const srcText = d.speedSourceLabel || '待机';
       titleEl.textContent = '吞吐速率';
       const ttftRows = hasSplitTtft
-        ? `<div class="op-mini-row"><span class="op-mini-k">首包延迟</span><span class="op-mini-v" data-mk="ttft-raw">${d.ttftRawSec.toFixed(2)}s</span></div>` +
-          `<div class="op-mini-row"><span class="op-mini-k">首正文延迟</span><span class="op-mini-v" data-mk="ttft">${d.ttftVisibleSec.toFixed(2)}s</span></div>`
-        : `<div class="op-mini-row"><span class="op-mini-k">首字延迟</span><span class="op-mini-v" data-mk="ttft">${ttftText}</span></div>`;
-      const htmlStr =
+        ? rowHtml('首包延迟', 'ttft-raw', `${d.ttftRawSec.toFixed(2)}s`) + rowHtml('首正文延迟', 'ttft', `${d.ttftVisibleSec.toFixed(2)}s`)
+        : rowHtml('首字延迟', 'ttft', ttftText, { empty: ttftText === '—' });
+      htmlStr =
         ttftRows +
-        `<div class="op-mini-row"><span class="op-mini-k">最近速率</span><span class="op-mini-v" data-mk="tps">${tpsText}</span></div>` +
-        `<div class="op-mini-row"><span class="op-mini-k">统计来源</span><span class="op-mini-v op-mini-v-muted" data-mk="speed-source">${srcText}</span></div>`;
-      if (rowsEl.getAttribute('data-html') !== htmlStr) {
-        rowsEl.setAttribute('data-html', htmlStr);
-        rowsEl.innerHTML = htmlStr;
-        if (pop.getAttribute('data-open') === '1' && teleMiniAnchor) {
-          positionTeleMiniPopover(pop, teleMiniAnchor);
-        }
+        rowHtml('最近速率', 'tps', tpsText, { empty: !(typeof d.tps === 'number' && d.tps > 0) }) +
+        rowHtml('统计来源', 'speed-source', srcText, { muted: true });
+      badge = { text: spv.badge || '', tone: spv.badgeTone || 'idle' };
+      // 全局云端均值仅作标注清晰的参考注记，绝不冒充本会话速率
+      if (spv.cloudNote) noteLines.push(spv.cloudNote);
+    } else {
+      const cav = views.cache || {};
+      titleEl.textContent = '缓存命中';
+      if (cav.mini && Array.isArray(cav.mini.rows)) {
+        htmlStr = cav.mini.rows
+          .map((r) => rowHtml(r.label, r.key, r.value, { muted: r.key === 'source', empty: r.value === '—' }))
+          .join('');
+        badge = { text: cav.mini.badge || '', tone: cav.mini.badgeTone || 'idle' };
+        if (cav.mini.note) noteLines.push(cav.mini.note);
+        if (cav.mini.reference) noteLines.push(cav.mini.reference);
+      } else {
+        // 视图模型模块缺失时回退旧版 3 行展示
+        const kv = d.sessionKv || {};
+        const matchedSession = Boolean(kv.matched);
+        const cumVal = matchedSession && typeof kv.cacheHitPct === 'number' ? `${kv.cacheHitPct.toFixed(1)}%` : '—';
+        const lastVal = matchedSession && typeof kv.lastHitPct === 'number' ? `${kv.lastHitPct.toFixed(1)}%` : '—';
+        htmlStr =
+          rowHtml('本会话累计', 'cum', cumVal) +
+          rowHtml('最近一轮', 'last', lastVal) +
+          rowHtml('统计来源', 'source', formatCacheSourceLabel(kv, d.cacheHitSource), { muted: true });
       }
-      return;
     }
 
-    const kv = d.sessionKv || {};
-    const matchedSession = Boolean(kv.matched);
-    const cumVal = matchedSession && typeof kv.cacheHitPct === 'number' ? `${kv.cacheHitPct.toFixed(1)}%` : '—';
-    const lastVal = matchedSession && typeof kv.lastHitPct === 'number' ? `${kv.lastHitPct.toFixed(1)}%` : '—';
-    const srcLabel = formatCacheSourceLabel(kv, d.cacheHitSource);
-    titleEl.textContent = '缓存命中';
-    const htmlStr =
-      `<div class="op-mini-row"><span class="op-mini-k">本会话累计</span><span class="op-mini-v" data-mk="cum">${cumVal}</span></div>` +
-      `<div class="op-mini-row"><span class="op-mini-k">最近一轮</span><span class="op-mini-v" data-mk="last">${lastVal}</span></div>` +
-      `<div class="op-mini-row"><span class="op-mini-k">统计来源</span><span class="op-mini-v op-mini-v-muted" data-mk="source">${srcLabel}</span></div>`;
+    if (badgeEl) {
+      if (badgeEl.textContent !== badge.text) badgeEl.textContent = badge.text;
+      badgeEl.setAttribute('data-tone', badge.tone || 'idle');
+      badgeEl.setAttribute('data-show', badge.text ? '1' : '0');
+    }
+    let layoutChanged = false;
+    if (noteEl) {
+      const noteHtml = noteLines.map((line) => `<span class="op-mini-note-line">${escapeHtmlAttr(line)}</span>`).join('');
+      if (noteEl.getAttribute('data-html') !== noteHtml) {
+        noteEl.setAttribute('data-html', noteHtml);
+        noteEl.innerHTML = noteHtml;
+        noteEl.setAttribute('data-show', noteLines.length ? '1' : '0');
+        layoutChanged = true;
+      }
+    }
     if (rowsEl.getAttribute('data-html') !== htmlStr) {
       rowsEl.setAttribute('data-html', htmlStr);
       rowsEl.innerHTML = htmlStr;
-      if (pop.getAttribute('data-open') === '1' && teleMiniAnchor) {
+      layoutChanged = true;
+    }
+    if (pop.getAttribute('data-open') === '1') {
+      const liveAnchor = resolveLiveAnchor(teleMiniAnchor, teleMiniKind);
+      if (liveAnchor && (layoutChanged || liveAnchor !== teleMiniAnchor)) {
+        teleMiniAnchor = liveAnchor;
         positionTeleMiniPopover(pop, teleMiniAnchor);
       }
     }
+  }
+
+  /**
+   * 底栏按 data-html 整段重绘后旧按钮节点会脱离文档，定位前按胶囊类型重新解析活体锚点，杜绝浮层跳到左上角
+   */
+  function resolveLiveAnchor(anchorEl, chipKind) {
+    if (anchorEl && anchorEl.isConnected) return anchorEl;
+    const kind = chipKind === 'native-ctx' ? '' : chipKind;
+    const fresh = kind ? doc.querySelector(`.op-telemetry-strip .op-tele-chip[data-tele-chip="${kind}"]`) : null;
+    return fresh || (chipKind === 'native-ctx' ? doc.querySelector('[data-op-vial-bound="1"]') : null) || anchorEl;
   }
 
   function positionTeleMiniPopover(pop, anchorEl) {
@@ -2048,7 +2828,7 @@
 
   function positionVialPopover(pop, anchorEl) {
     const r = anchorEl?.getBoundingClientRect?.() || { right: window.innerWidth - 24, top: window.innerHeight - 100, bottom: window.innerHeight - 70 };
-    const popW = pop.offsetWidth || 504;
+    const popW = pop.offsetWidth || 520;
     const popH = pop.offsetHeight || 320;
     const left = Math.max(12, Math.min(window.innerWidth - popW - 12, r.right - popW + 24));
     const preferTop = r.top - popH - 12;
@@ -2067,6 +2847,7 @@
     activeTelemetryChip = chipKind;
     renderVialPopoverData();
     pop.setAttribute('data-open', '1');
+    scrollActiveTabIntoView(pop, false);
     syncTelemetryExpandedState();
     positionVialPopover(pop, vialCurrentAnchor);
     syncPopupAvoidance();
@@ -2457,7 +3238,19 @@
         status: s.status,
         statusStartedAt: s.statusStartedAt,
       });
-      if (s.sessionId === activeSessionSub.sessionId) touchedActive = true;
+      if (s.sessionId === activeSessionSub.sessionId) {
+        if (activeSessionSub.bucketKey && activeSessionSub.bucketKey !== s.sessionId) {
+          streamTracker.updateSessionMeta(activeSessionSub.bucketKey, {
+            providerSession: s.providerSession,
+            conversationName: s.conversationName,
+            agent: s.agent,
+            model: s.model,
+            status: s.status,
+            statusStartedAt: s.statusStartedAt,
+          });
+        }
+        touchedActive = true;
+      }
     }
     if (touchedActive) scheduleProtocolUiSync();
   }
@@ -2545,6 +3338,7 @@
     activeSessionSub.handle = null;
     activeSessionSub.key = '';
     activeSessionSub.sessionId = '';
+    activeSessionSub.bucketKey = '';
     activeSessionSub.envId = '';
     activeSessionSub.active = false;
     if (h && typeof h.unsubscribe === 'function') {
@@ -2554,7 +3348,7 @@
     }
   }
 
-  function syncActiveProtocolSubscription(sessionId, envId) {
+  function syncActiveProtocolSubscription(sessionId, envId, bucketKey = '') {
     if (destroyed || !config.enabled || !streamTracker) {
       teardownProtocolAndPlanB();
       return;
@@ -2567,7 +3361,8 @@
       return;
     }
 
-    const nextKey = `${envId || 'local'}:${sessionId}`;
+    const targetBucketKey = bucketKey || sessionId;
+    const nextKey = `${envId || 'local'}:${sessionId}:${targetBucketKey}`;
     if (activeSessionSub.key === nextKey) return;
     if (Date.now() < activeSessionSub.retryAfterMs && activeSessionSub.sessionId === sessionId) return;
 
@@ -2580,12 +3375,13 @@
     const gen = ++activeSessionSub.gen;
     activeSessionSub.key = nextKey;
     activeSessionSub.sessionId = sessionId;
+    activeSessionSub.bucketKey = targetBucketKey;
     activeSessionSub.envId = envId || '';
 
     const onResp = (resp) => {
       if (destroyed || !config.enabled || activeSessionSub.gen !== gen) return;
       protocolEventCount += 1;
-      streamTracker.ingestProtocolEvent(sessionId, resp, Date.now());
+      streamTracker.ingestProtocolEvent(targetBucketKey, resp, Date.now());
       scheduleProtocolUiSync();
     };
     const onDrop = () => {
@@ -2771,11 +3567,11 @@
     runtimeEnvListLoading = false;
     stopPlanBObserver();
     unbindUserSubmitListeners();
+    streamTracker?.clearAll?.();
   }
 
   cleanups.push(() => {
     teardownProtocolAndPlanB();
-    streamTracker?.clearAll?.();
   });
 
   function updateAgentRunningAndTps(liveData) {
@@ -2799,20 +3595,38 @@
   // --------------------------------------------------------------------------
   // 10. 标题栏右上角 Prism 一键总开关与完整分层控制台
   // --------------------------------------------------------------------------
+  let ctrlRootEl = null;
   let ctrlPanelEl = null;
   let ctrlFabEl = null;
 
-  function persistConfig() {
+  function flushPendingConfig() {
+    if (destroyed || G.__orcaPrismPausePersist) return false;
     try {
       if (typeof G.__orcaPrismSaveConfig === 'function') {
         G.__orcaPrismSaveConfig(JSON.stringify(config));
+        hasPendingConfigPersist = false;
+        clearPendingLocalConfig();
+        return true;
       }
     } catch {}
+    return false;
+  }
+
+  function persistConfig() {
+    if (G.__orcaPrismPausePersist) return;
+    if (flushPendingConfig()) return;
+    // 热重载或 --once 短暂缺少绑定时先写入轻量暂存，待守护重连后自动补落盘
+    hasPendingConfigPersist = true;
+    writePendingLocalConfig(config);
   }
 
   function syncControlPanelInputs() {
     if (!ctrlPanelEl || !ctrlFabEl) return;
     const on = Boolean(config.enabled);
+    if (ctrlRootEl) {
+      ctrlRootEl.style.display = config.showControlPill === false ? 'none' : '';
+      ctrlRootEl.setAttribute('data-op-theme', (on ? effectiveSurface.dark : themeInfo.dark) ? 'dark' : 'light');
+    }
     ctrlFabEl.setAttribute('data-active', on ? '1' : '0');
     ctrlPanelEl.setAttribute('data-master-off', on ? '0' : '1');
     const badge = ctrlPanelEl.querySelector('[data-master-badge]');
@@ -2824,7 +3638,7 @@
     }
   }
 
-  function applyAllChanges({ rebuildMascot = false, periodicReopen = false } = {}) {
+  function applyAllChanges({ rebuildMascot = false, periodicReopen = false, persist = true } = {}) {
     syncRootAttributes();
     currentComposerEl = scanOrcaComposerBoxes();
 
@@ -2863,7 +3677,7 @@
 
     syncPopupAvoidance();
     syncControlPanelInputs();
-    persistConfig();
+    if (persist !== false) persistConfig();
   }
 
   function mountControlPill() {
@@ -3057,6 +3871,7 @@
       </div>
     `;
 
+    ctrlRootEl = root;
     ctrlPanelEl = panel;
     ctrlFabEl = fab;
     syncControlPanelInputs();
@@ -3145,6 +3960,7 @@
     cleanups.push(() => {
       doc.removeEventListener('click', onDocClick, true);
       root.remove();
+      ctrlRootEl = null;
       ctrlPanelEl = null;
       ctrlFabEl = null;
     });
@@ -3224,6 +4040,8 @@
   }
 
   let popObsTimer = 0;
+  // 会话标签 / 侧栏选中态变化（aria-selected / aria-current）即视为可能切换会话，下一拍立即刷新底栏，无需等待 650ms 轮询
+  let popObsIdentityHint = false;
   const popObserver = new MutationObserver((records) => {
     if (destroyed) return;
     // 忽略 Prism 自身浮层/舞台/光晕内部的 DOM 变化，杜绝自激循环
@@ -3234,27 +4052,33 @@
       if (
         el &&
         el.closest?.(
-          '#' + CTRL_ROOT_ID + ', #' + VIAL_POPOVER_ID + ', #' + MASCOT_STAGE_ID + ', #orca-prism-effort-popover, #orca-prism-aura-layer, #orca-prism-matrix-ripple-layer, #ag-prism-periodic-picker-root'
+          '#' + CTRL_ROOT_ID + ', #' + VIAL_POPOVER_ID + ', #' + TELE_MINI_POPOVER_ID + ', #' + MASCOT_STAGE_ID + ', #orca-prism-effort-popover, #orca-prism-aura-layer, #orca-prism-matrix-ripple-layer, #ag-prism-periodic-picker-root, .op-telemetry-strip'
         )
       ) {
         continue;
       }
       relevant = true;
-      break;
+      const attr = records[i].attributeName;
+      if (attr === 'aria-selected' || attr === 'aria-current') popObsIdentityHint = true;
     }
     if (!relevant) return;
     if (popObsTimer) return;
     popObsTimer = setTimeout(() => {
       popObsTimer = 0;
       if (destroyed) return;
+      const identityHint = popObsIdentityHint;
+      popObsIdentityHint = false;
       syncPopupAvoidance();
       if (config.enabled) {
         const nextComposer = scanOrcaComposerBoxes();
-        if (nextComposer !== currentComposerEl) {
-          currentComposerEl = nextComposer;
-          rimController?.mountNewBoxes?.();
+        if (nextComposer !== currentComposerEl || identityHint) {
+          if (nextComposer !== currentComposerEl) {
+            currentComposerEl = nextComposer;
+            rimController?.mountNewBoxes?.();
+          }
           syncModelBadgeAndTelemetryStrip(currentComposerEl);
           if (vialPopoverEl?.getAttribute('data-open') === '1') renderVialPopoverData();
+          if (teleMiniPopoverEl?.getAttribute('data-open') === '1') renderTeleMiniPopoverData();
         }
         effortBridge?.sync?.(currentComposerEl);
         opticsBridge?.sync?.(currentComposerEl);
@@ -3265,11 +4089,13 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['aria-expanded', 'data-state'],
+    attributeFilter: ['aria-expanded', 'data-state', 'aria-selected', 'aria-current'],
   });
 
   const syncTimer = setInterval(() => {
-    if (destroyed || doc.hidden) return;
+    if (destroyed) return;
+    if (hasPendingConfigPersist) flushPendingConfig();
+    if (doc.hidden) return;
     const prevDark = themeInfo.dark;
     const prevWarm = themeInfo.warm;
     const nextInfo = detectOrcaThemeInfo();
@@ -3386,14 +4212,25 @@
     if (vialPopoverEl?.getAttribute('data-open') === '1') renderConnectivityChip();
   };
 
-  G.__orcaPrismUpdateConfig = (nextCfg) => {
+  G.__orcaPrismUpdateConfig = (nextCfg, options = {}) => {
     if (destroyed || !nextCfg || typeof nextCfg !== 'object') return;
     const prevMascot = config.mascot;
     const prevEnabled = config.enabled;
-    config = { ...config, ...nextCfg };
+    const prevMotionLevel = config.motionLevel;
+    const prevHabitatMode = config.habitatMode;
+    config = { ...DEFAULT_CONFIG, ...config, ...nextCfg };
+    const needMascotRebuild =
+      config.mascot !== prevMascot ||
+      config.enabled !== prevEnabled ||
+      config.motionLevel !== prevMotionLevel;
+    const shouldPersist = options?.persist !== false;
     applyAllChanges({
-      rebuildMascot: config.mascot !== prevMascot || config.enabled !== prevEnabled,
+      rebuildMascot: needMascotRebuild,
+      persist: shouldPersist,
     });
+    if (config.enabled && !needMascotRebuild && config.habitatMode !== prevHabitatMode && mascotStage?.setHabitatPreview) {
+      mascotStage.setHabitatPreview(config.habitatMode || 'auto');
+    }
   };
 
   G.__orcaPrismDebug = {
@@ -3416,7 +4253,39 @@
         vial: {
           open: vialPopoverEl?.getAttribute('data-open') === '1',
           activeTab: vialActiveTab,
+          activePoolId: live.activePoolId,
+          activePoolExists: Boolean(live.activePoolExists),
+          userPinnedTab: Boolean(vialUserPinnedTab),
+          poolOrder: getOrderedPoolIds(),
         },
+        conversation: {
+          conversationKey: live.conversationKey || '',
+          scope: live.scopeInfo
+            ? {
+                generation: live.scopeInfo.generation,
+                settling: Boolean(live.scopeInfo.settling),
+                suppressCarryover: Boolean(live.scopeInfo.suppressCarryover),
+              }
+            : null,
+          lastSwitch: lastConversationInfo ? { ...lastConversationInfo } : null,
+          phase: live.phase ? { phase: live.phase.phase, label: live.phase.label } : null,
+          contextSource: live.contextSource || 'none',
+          sessionExtension: live.sessionExt ? { ...live.sessionExt } : null,
+        },
+        views: live.views
+          ? {
+              quota: { ...live.views.quota },
+              speed: { chip: { ...(live.views.speed?.chip || {}) }, badge: live.views.speed?.badge || '', cloudNote: live.views.speed?.cloudNote || '' },
+              cache: {
+                matched: Boolean(live.views.cache?.matched),
+                phase: live.views.cache?.phase || '',
+                chip: { ...(live.views.cache?.chip || {}) },
+                vialKey: live.views.cache?.vialKey || '',
+                vialValue: live.views.cache?.vialValue || '',
+              },
+              ctx: { ...live.views.ctx },
+            }
+          : null,
         telemetryPop: {
           activeChip: activeTelemetryChip,
           miniOpen: teleMiniPopoverEl?.getAttribute('data-open') === '1',
@@ -3448,6 +4317,9 @@
           ttftVisibleSec: live.ttftVisibleSec,
           speedSource: live.speedSource,
           speedSourceLabel: live.speedSourceLabel,
+          speedState: live.speedState || 'idle',
+          cloudAvgTps: live.cloudAvgTps ?? null,
+          cloudAvgTtftSec: live.cloudAvgTtftSec ?? null,
           quality: live.streamQuality,
           metrics: streamTracker?.getSessionMetrics?.(live.sessionKey) || null,
         },

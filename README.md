@@ -38,20 +38,22 @@
 
 ### 1. 光学表面与实时控制台
 - **6 主题 × 4 强调色光学材质**：支持自动跟随 Orca 主题或手动切换 6 套光学表面与强调色系、3 档圆角曲率与 4 档光晕强度。
-- **标题栏即时控制浮层**：所有特性支持实时切换并持久化至 [`orca-obsidian-prism/config.json`](./orca-obsidian-prism/config.json)；关闭总开关即当场清理注入 DOM 与样式，零残留。
+- **标题栏即时控制浮层与配置分离（`v2.6.1+`）**：所有用户偏好实时持久化至独立且被 `.gitignore` 忽略的 `orca-obsidian-prism/user-config.state.json`，保持模板 [`orca-obsidian-prism/config.json`](./orca-obsidian-prism/config.json) 只读零污染；关闭总开关即当场清理注入 DOM 与样式，零残留。
 
 ### 2. 完整复用上游物理、光学与 WebGL2 渲染引擎（`vendor/` 零改动同步基线）
 - **2D / 3D 元素周期表模型选择器**：支持 2D 扁平周期表与 3D WebGL2 PBR 机械键盘视图、OLED 副屏及机械轴音效。
-- **星空粒子推理强度滑块 & WebGL2 切面水晶条**：22 颗星尘粒子物理轨道与 Voronoi 切面折射渲染。
+- **星空粒子推理强度滑块 & WebGL2 切面水晶条（`v2.7.1` 适配新版胶囊）**：22 颗星尘粒子物理轨道与 Voronoi 切面折射渲染，兼容 Orca 新版模型下拉原生胶囊推理强度滑块，并保留/保护原生 Ultracode 与快速按钮交互。
 - **对话光学氛围与流式编排**：输入框 GPU Canvas 棱镜流光边框、地平线呼吸光晕、矩阵字符波纹、丝绒流式文字羽化与 FastDOM 丝滑光标。
 - **像素桌宠与栖息地生态**：四物种像素桌宠（螃蟹 / 虎鲸 / 小猫 / 小龙）与多款栖息地灯光道具，支持停靠输入框顶部、工作区底部或窗口右下角。
-- **实体液体物理试管**：基于 WebGL2/Canvas 的物理液面渲染，展示上下文占用、会话级 KV 缓存命中率、流式速率（TPS / TTFT）与 Compact 压缩建议。
+- **实体液体物理试管 & 紧凑四胶囊遥测条**：基于 WebGL2/Canvas 的物理液面渲染，展示上下文占用、会话级 KV 缓存命中率、精确流式速率（TPS / TTFT）与 Compact 压缩建议。
 
-### 3. 面向 Orca 的独立适配与只读遥测边界
-- **会话级 KV 缓存命中率防串台匹配**：只读解析本地 Antigravity / Codex / Claude 会话日志（不触碰、不锁住 Orca SQLite），结合实时协议事件精确归属当前会话，空白 0 轮会话不借用历史或全局均值。
+### 3. 面向 Orca 的独立适配、多池路由与只读遥测边界（`v2.5.7` → `v2.7.1`）
+- **Plan A 协议流速率引擎 & 会话级 KV 隔离**：精准追踪首字延迟（TTFT）与吞吐速率（TPS），并按 `conversationKey` 会话作用域严格隔离不同会话与切换模型的流式指标；只读增量解析本地 Antigravity / Codex / Claude（含 Orca 托管 `claude-profiles`）JSONL 日志（不触碰、不锁住 Orca SQLite），展示 `cacheRead` / `cacheCreation` 缓存分项，空白 0 轮会话不借用历史或全局均值。
+- **多渠道配额池防串池路由（`v2.6.0` / `v2.7.0`）**：支持 Gemini（AGY）、Claude（AGY 共享池）、Codex、官方 **Claude Code Pro（`cc-pro`）** 以及可选 **Magpie 多服务商配额池**（窗口型 / 余额型与 7 日实扣统计）的零串池精准路由与双形态渲染。
+- **CC Pro 官方订阅只读查额（可选，严格 Fail-Closed）**：优先发现本机 Orca 托管 `claude-profiles` 凭证，且**仅在用户显式配置代理时**经 `http(s)` CONNECT / `socks5h://` 隧道只读查询，绝不无代理裸连回落，绝不将 `ccProProxyUrl` 注入渲染进程。
 - **零侵入与安全底线**：
   - **绝不修改** Orca 任何可执行二进制文件或 `app.asar`；
-  - **绝不读取、存储或外传**任何 API Key、Cookie、账号 Token 或凭据；
+  - **绝不存储、打印、注入渲染进程或向任何第三方外传** API Key、Cookie、账号 Token 或代理凭据（可选的本地 CC Pro 查额仅在内存中按需读取本机 Claude OAuth 凭证，且仅在用户显式配置代理时请求官方 `api.anthropic.com/api/oauth/usage`，日志与错误摘要自动脱敏）；
   - 默认纯本地只读模式，**不向任何硬编码私有服务器发请求**；
   - 安装仅向本地 Orca 快捷方式追加 `--remote-debugging-port=0` 并备份原始参数，卸载时 100% 原样还原。
 
@@ -104,11 +106,11 @@ npm run uninstall:skin
 
 ---
 
-## 可选：接入自建远端遥测服务
+## 可选：接入自建远端遥测与 CC Pro 显式代理
 
-开源版本默认以**纯本地只读统计模式**运行，不会发起任何私有云端请求。
+开源版本默认以**纯本地只读统计模式**运行，不会向任何私有云端发起请求；官方 **Claude Code Pro（`cc-pro`）** 只读配额亦严格遵循 Fail-Closed 原则，无显式代理配置时绝不直连外网。
 
-如果你自行部署了兼容的远端遥测与健康检查服务，可在 [`orca-obsidian-prism/`](./orca-obsidian-prism) 目录下复制模板文件并按需填写（`local.config.json` 已被 `.gitignore` 忽略，不会进入 Git 版本库）：
+如果你自行部署了兼容的远端遥测/健康检查服务（支持可选的 `quotas.magpie_providers` 多池与 `quotas.cc_pro` 字段），或需要为本机 Claude Code Pro 配额查询指定显式代理，可在 [`orca-obsidian-prism/`](./orca-obsidian-prism) 目录下复制模板文件并按需填写（`local.config.json` 与 `user-config.state.json` 均已被 `.gitignore` 忽略，不会进入 Git 版本库）：
 
 ```bash
 cp ./orca-obsidian-prism/local.config.example.json ./orca-obsidian-prism/local.config.json
@@ -118,9 +120,10 @@ cp ./orca-obsidian-prism/local.config.example.json ./orca-obsidian-prism/local.c
 
 | 配置字段 | 对应环境变量 | 说明 | 默认值 |
 | :--- | :--- | :--- | :--- |
-| `telemetryEndpoint` | `ORCA_PRISM_TELEMETRY_URL` | 可选远端配额与会话遥测 API（支持 `?live=0` / `?live=1`） | `""`（禁用） |
+| `telemetryEndpoint` | `ORCA_PRISM_TELEMETRY_URL` | 可选远端配额与会话遥测 API（支持 `?live=0` / `?live=1` 及可选 Magpie 多池） | `""`（禁用） |
 | `cloudHealthUrl` | `ORCA_PRISM_CLOUD_HEALTH_URL` | 可选远端云节点健康检查端点（如 `/health`） | `""`（禁用） |
 | `cloudLabel` | `ORCA_PRISM_CLOUD_LABEL` | 连接状态提示中显示的云节点名称 | `"云端遥测"` |
+| `ccProProxyUrl` | `ORCA_PRISM_CC_PRO_PROXY` | 可选 CC Pro OAuth 查额显式代理（支持 `http://`、`https://`、`socks5h://`；亦可读入 `user-config.state.json` 或托管 `settings.json`，且绝不注入渲染进程） | `""`（禁用直连） |
 | `cloudHostAliases` | `ORCA_PRISM_CLOUD_HOSTS` | 逗号分隔或数组：视为同一主云端宿主的别名列表 | `[]` |
 | `localHostAliases` | `ORCA_PRISM_LOCAL_HOSTS` | 逗号分隔或数组：视为本机宿主的别名列表 | `[]` |
 
@@ -128,7 +131,7 @@ cp ./orca-obsidian-prism/local.config.example.json ./orca-obsidian-prism/local.c
 
 ## 测试与上游同步机制
 
-项目内置 8 套零外部依赖单元测试（覆盖配额解析、单飞去重、本地配置降级、会话级 KV 防串台、流式遥测、快捷方式无损往返、Compact 顾问与上游 `vendor/` 契约验证）：
+项目内置 12 套零外部依赖单元测试（覆盖配额解析、CC Pro 显式代理与静态脱敏检查、多池防串池路由、遥测视图模型、新版推理滑块桥接、单飞去重、本地配置降级、会话级 KV 防串台与 Plan A 审计、流式遥测、快捷方式无损往返、Compact 顾问与上游 `vendor/` 契约验证）：
 
 ```bash
 cd orca-obsidian-prism

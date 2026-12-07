@@ -598,3 +598,185 @@ test('回归 P0 #2/#3 与 P1 #6：异宿主硬隔离、普通 USER_INPUT 禁正�
   assert.equal(formatCacheSourceLabel({ source: 'local-agy', turns: 2, modelSteps: 2, userTurns: 2 }, 'local-agy'), '本机 AGY · 2 轮');
   assert.equal(formatCacheSourceLabel({ source: 'cloud-session', turns: 54 }, 'cloud-session'), '云端会话 · 54 轮');
 });
+
+test('托管 claude-profiles 多账号扫描、真实 Orca Claude JSONL 解析与远端 Claude 会话匹配（含 1M 上下文）', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-claude-kv-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const appData = path.join(dir, 'AppData', 'Roaming');
+  const profilesRoot = path.join(appData, 'Orca', 'claude-profiles');
+  const profileUuid = '7c5997dc-1f8d-4fc4-b419-d6040729a511';
+  const managedProj = path.join(profilesRoot, profileUuid, 'home', 'projects', 'D--work-app');
+  const subagentsDir = path.join(managedProj, 'subagents');
+  const defaultProj = path.join(dir, 'Home', '.claude', 'projects', 'D--work-other');
+  fs.mkdirSync(subagentsDir, { recursive: true });
+  fs.mkdirSync(defaultProj, { recursive: true });
+  fs.writeFileSync(path.join(profilesRoot, 'selected-host'), path.join(profilesRoot, profileUuid, 'home'), 'utf8');
+
+  const claudeSid = '44d1bd8d-be52-4d21-ae75-a1a448eca8e1';
+  const orcaSid = '91ff6197-2aa6-47d7-98d5-257f899c77fe';
+  const realClaudeJsonl = [
+    JSON.stringify({ type: 'session-owner', sessionId: claudeSid }),
+    JSON.stringify({ type: 'api-request-route', provider: 'anthropic', sessionId: claudeSid }),
+    JSON.stringify({
+      type: 'user',
+      promptSource: 'sdk',
+      cwd: 'D:\\work\\app',
+      sessionId: claudeSid,
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: `You are a worker.\nYour Orca session ID is: orca_session_id:${orcaSid}\nRun task.` }],
+      },
+    }),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: claudeSid,
+      timestamp: '2026-12-06T10:00:00Z',
+      message: {
+        id: 'msg_opus_1',
+        model: 'claude-opus-5-5',
+        usage: { input_tokens: 1000, cache_creation_input_tokens: 9000, cache_read_input_tokens: 90000, output_tokens: 400 },
+      },
+    }),
+    // 合成/错误尾行不得覆盖真实模型名
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: claudeSid,
+      timestamp: '2026-12-06T10:01:00Z',
+      message: { id: 'msg_syn', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } },
+    }),
+  ].join('\n');
+
+  fs.writeFileSync(path.join(managedProj, `${claudeSid}.jsonl`), realClaudeJsonl, 'utf8');
+  // subagents 目录下的旁支文件绝不能被当成主会话
+  fs.writeFileSync(
+    path.join(subagentsDir, 'agent-sub-1.jsonl'),
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'agent-sub-1',
+      timestamp: '2026-12-06T10:05:00Z',
+      message: { id: 'msg_sub', model: 'claude-haiku-5-5', usage: { input_tokens: 500, cache_read_input_tokens: 500, output_tokens: 20 } },
+    }) + '\n',
+    'utf8'
+  );
+
+  // 通过 discoverClaudeHomesFn 扫描托管目录
+  const scanner = createLocalSessionKvScanner({
+    agyBrainDir: path.join(dir, 'empty-brain'),
+    codexSessionsDir: path.join(dir, 'empty-codex'),
+    claudeProjectsDirs: [managedProj, defaultProj],
+  });
+  const localRecords = scanner.scanLocalSessions();
+  assert.equal(localRecords.length, 1);
+  assert.equal(localRecords[0].rawId, claudeSid);
+  assert.equal(localRecords[0].model, 'claude-opus-5-5');
+  assert.equal(localRecords[0].contextLimit, 1_000_000);
+  assert.equal(localRecords[0].lastContextTokens, 100400);
+  assert.equal(localRecords[0].cumHitPct, 90);
+  assert.equal(localRecords[0].inputTokens, 1000);
+  assert.equal(localRecords[0].cacheReadTokens, 90000);
+  assert.equal(localRecords[0].cacheCreationTokens, 9000);
+  assert.deepEqual(localRecords[0].orcaSessionIds, [orcaSid]);
+
+  // 即使只有 Orca sessionId（无 providerSessionId），也可凭 exact-id 精准命中托管 Claude 会话
+  const matchedLocal = resolveSessionKv(
+    {
+      sessionId: orcaSid,
+      agent: 'claude',
+      modelRaw: 'Opus 5.5',
+      worktreePath: 'D:\\work\\app',
+      isRemote: false,
+      usedTokens: 0,
+      hasContextData: false,
+      hasMessages: true,
+      transcriptTextLen: 120,
+    },
+    { local: localRecords, cloud: [] }
+  );
+  assert.equal(matchedLocal.matched, true);
+  assert.equal(matchedLocal.matchMethod, 'exact-id');
+  assert.equal(matchedLocal.source, 'local-claude');
+  assert.equal(matchedLocal.cacheHitPct, 90);
+  assert.equal(matchedLocal.cacheReadTokens, 90000);
+  assert.equal(matchedLocal.cacheCreationTokens, 9000);
+  assert.equal(matchedLocal.lastContextTokens, 100400);
+  assert.equal(matchedLocal.contextLimit, 1_000_000);
+
+  // pi 引擎下的 magpie-hapi/hapi/claude-opus-5-5 绝不可误匹配官方 Claude Pro 本地日志
+  const piIsolation = resolveSessionKv(
+    {
+      sessionId: 'pi-session-1',
+      agent: 'pi',
+      modelRaw: 'magpie-hapi/hapi/claude-opus-5-5',
+      worktreePath: 'D:\\work\\app',
+      isRemote: false,
+      usedTokens: 100400,
+      hasContextData: true,
+      hasMessages: true,
+    },
+    { local: localRecords, cloud: [] }
+  );
+  assert.equal(piIsolation.matched, false);
+
+  // 远端遥测 API 返回 provider === "claude" 且携带 orca_session_id / worktree_path / context_limit 时精准匹配
+  const remoteClaudeId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const remoteOrcaId = '12345678-1234-4123-8123-1234567890ab';
+  const cloudNormalized = normalizeCloudSessions([
+    {
+      id: `claude:${remoteClaudeId}`,
+      raw_id: remoteClaudeId,
+      provider: 'claude',
+      source: 'claude',
+      host: '云端',
+      orca_session_id: remoteOrcaId,
+      worktree_path: '/home/ubuntu/workspace/demo-repo',
+      title: '远端 Claude 修复任务',
+      model: 'claude-opus-5-5',
+      turns: 12,
+      input: 4000,
+      cache_creation: 16000,
+      cache_read: 180000,
+      cache_hit_pct: 90,
+      last_turn_cache_hit_pct: 95.5,
+      last_context: 185000,
+      context_limit: 1000000,
+      last_active: '2026-12-06T11:30:00Z',
+    },
+  ]);
+  assert.equal(cloudNormalized[0].source, 'claude');
+  assert.equal(cloudNormalized[0].contextLimit, 1000000);
+  assert.equal(cloudNormalized[0].cacheReadTokens, 180000);
+  assert.equal(cloudNormalized[0].cacheCreationTokens, 16000);
+  assert.deepEqual(cloudNormalized[0].orcaSessionIds, [remoteOrcaId]);
+  assert.deepEqual(cloudNormalized[0].worktreePaths, ['/home/ubuntu/workspace/demo-repo']);
+
+  // 按 Orca sessionId 精准命中远端 Claude 会话
+  const remoteHit = resolveSessionKv(
+    {
+      sessionId: remoteOrcaId,
+      agent: 'claude',
+      modelRaw: 'Opus 5.5',
+      worktreePath: '/home/ubuntu/workspace/demo-repo',
+      isRemote: true,
+      host: '云端',
+      usedTokens: 185000,
+      hasContextData: true,
+      hasMessages: true,
+    },
+    { local: [], cloud: cloudNormalized }
+  );
+  assert.equal(remoteHit.matched, true);
+  assert.equal(remoteHit.source, 'cloud-session');
+  assert.equal(remoteHit.cacheHitPct, 90);
+  assert.equal(remoteHit.lastHitPct, 95.5);
+  assert.equal(remoteHit.cacheReadTokens, 180000);
+  assert.equal(remoteHit.cacheCreationTokens, 16000);
+  assert.equal(remoteHit.contextLimit, 1000000);
+
+  // 远端会话缺失 cache_read / cache_creation 时保持 undefined（不伪造 0 tok）
+  const bareCloud = normalizeCloudSessions([
+    { id: 'claude:bare-1', source: 'claude', turns: 4, cache_hit_pct: 88.5 },
+  ]);
+  assert.equal(bareCloud[0].cacheReadTokens, undefined);
+  assert.equal(bareCloud[0].cacheCreationTokens, undefined);
+});

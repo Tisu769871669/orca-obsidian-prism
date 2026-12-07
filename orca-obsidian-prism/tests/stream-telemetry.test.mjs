@@ -729,3 +729,98 @@ test('回归 R5-P1 #2：异源 envelope 含无归属正文子项须在最顶部�
   assert.equal(after.tps, 80);
   assert.equal(after.liveKv?.lastHitPct, 90);
 });
+
+test('跨引擎/跨会话 TPS/TTFT/KV/Context 零串台与 Claude WS 用量直采（1M 上下文）', () => {
+  const tracker = engine.createSessionStreamTracker();
+  const sharedOrcaId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+  const keyGemini = engine.buildScopedSessionKey(sharedOrcaId, 'antigravity', 'Gemini 4 Neon', 'local');
+  const keyClaude = engine.buildScopedSessionKey(sharedOrcaId, 'claude', 'Opus 5.5', 'local');
+  assert.notEqual(keyGemini, keyClaude);
+
+  // 1) Gemini 会话测出 222.5 tok/s 与 94% KV
+  tracker.updateSessionMeta(keyGemini, { agent: 'antigravity', model: 'Gemini 4 Neon' }, 1000);
+  tracker.ingestProtocolEvent(keyGemini, { type: 'turn.open', turnId: 'g-1' }, 10_000);
+  tracker.ingestProtocolEvent(keyGemini, { type: 'text.delta', turnId: 'g-1', channel: 'assistant', text: 'A'.repeat(100) }, 10_500);
+  tracker.ingestProtocolEvent(keyGemini, { type: 'text.delta', turnId: 'g-1', channel: 'assistant', text: 'B'.repeat(100) }, 11_500);
+  tracker.ingestProtocolEvent(keyGemini, { type: 'text.delta', turnId: 'g-1', channel: 'assistant', text: 'C'.repeat(100) }, 12_500);
+  tracker.ingestProtocolEvent(
+    keyGemini,
+    { type: 'turn.end', turnId: 'g-1', usage: { input_tokens: 600, cache_read_tokens: 9400, visible_output_tokens: 445, windowTokens: 1_000_000 } },
+    12_500
+  );
+  const gMetrics = tracker.getSessionMetrics(keyGemini);
+  assert.equal(gMetrics.tps, 222.5);
+  assert.equal(gMetrics.liveKv?.cumHitPct, 94);
+  assert.equal(gMetrics.contextMax, 1_000_000);
+
+  // 2) 切换到官方 Claude 会话（即使同 tab/sessionId）：所有指标必须纯净归零，绝不可残留 Gemini 的 222.5 tok/s
+  const cEmpty = tracker.getSessionMetrics(keyClaude);
+  assert.equal(cEmpty.tps, null);
+  assert.equal(cEmpty.ttftSec, null);
+  assert.equal(cEmpty.liveKv, null);
+  assert.equal(cEmpty.contextUsed, null);
+  assert.equal(cEmpty.source, 'idle');
+
+  // 3) 即使同桶 updateSessionMeta 从 antigravity 切到 claude，也会立刻清空旧引擎 TPS/KV
+  const singleBucket = 'same-bucket-switch';
+  tracker.updateSessionMeta(singleBucket, { agent: 'antigravity', model: 'Gemini 4 Neon' }, 1000);
+  tracker.ingestProtocolEvent(singleBucket, { type: 'turn.open', turnId: 'g-2' }, 20_000);
+  tracker.ingestProtocolEvent(singleBucket, { type: 'text.delta', turnId: 'g-2', channel: 'assistant', text: 'X'.repeat(60) }, 20_500);
+  tracker.ingestProtocolEvent(singleBucket, { type: 'text.delta', turnId: 'g-2', channel: 'assistant', text: 'Y'.repeat(60) }, 21_500);
+  tracker.ingestProtocolEvent(singleBucket, { type: 'text.delta', turnId: 'g-2', channel: 'assistant', text: 'Z'.repeat(60) }, 22_500);
+  tracker.ingestProtocolEvent(singleBucket, { type: 'turn.end', turnId: 'g-2', usage: { input_tokens: 100, cache_read_tokens: 900, visible_output_tokens: 200 } }, 22_500);
+  assert.equal(tracker.getSessionMetrics(singleBucket).tps, 100);
+  tracker.updateSessionMeta(singleBucket, { agent: 'claude', model: 'Opus 5.5' }, 25_000);
+  assert.equal(tracker.getSessionMetrics(singleBucket).tps, null);
+  assert.equal(tracker.getSessionMetrics(singleBucket).liveKv, null);
+
+  // 4) Claude WS usage_update 仅补全 contextUsed / contextMax（不污染 liveKv），turn.end / response_completed 再精准记录 KV
+  tracker.updateSessionMeta(keyClaude, { agent: 'claude', model: 'Opus 5.5' }, 30_000);
+  tracker.ingestProtocolEvent(
+    keyClaude,
+    {
+      type: 'usage_update',
+      usage: { input_tokens: 2000, cache_creation_input_tokens: 8000, cache_read_input_tokens: 140000, output_tokens: 500, windowTokens: 1_000_000 },
+    },
+    30_100
+  );
+  const afterUsageUpdate = tracker.getSessionMetrics(keyClaude);
+  assert.equal(afterUsageUpdate.liveKv, null, 'usage_update 不得喂入 liveKv');
+  assert.equal(afterUsageUpdate.contextUsed, 150500);
+  assert.equal(afterUsageUpdate.contextMax, 1_000_000);
+
+  tracker.ingestProtocolEvent(keyClaude, { type: 'turn.open', turnId: 'c-1' }, 31_000);
+  tracker.ingestProtocolEvent(keyClaude, { type: 'text.delta', turnId: 'c-1', channel: 'assistant', text: 'Claude 正常首字输出。'.repeat(6) }, 31_800);
+  tracker.ingestProtocolEvent(keyClaude, { type: 'text.delta', turnId: 'c-1', channel: 'assistant', text: '继续第二段正文。'.repeat(6) }, 33_000);
+  tracker.ingestProtocolEvent(
+    keyClaude,
+    {
+      type: 'response_completed',
+      turnId: 'c-1',
+      usage: {
+        input_tokens: 500,
+        cache_creation: { ephemeral_5m_input_tokens: 1500, ephemeral_1h_input_tokens: 0 },
+        cache_read_input_tokens: 148000,
+        visible_output_tokens: 96,
+        windowTokens: 1_000_000,
+      },
+    },
+    33_000
+  );
+  const cDone = tracker.getSessionMetrics(keyClaude);
+  assert.equal(cDone.tps, 80);
+  assert.equal(cDone.ttftVisibleSec, 0.8);
+  assert.equal(cDone.liveKv?.cumHitPct, 98.7);
+  assert.equal(cDone.contextUsed, 150096);
+  assert.equal(cDone.contextMax, 1_000_000);
+});
+
+test('orca-runtime.js 不再回退全局 avgTps 且暴露标准会话契约字段', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/orca-runtime.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /\beffectiveTps\s*=\s*liveTps\s*\?\?\s*cloudAvgTps\b/, '严禁将全局 cloudAvgTps 混入当前会话 TPS');
+  assert.doesNotMatch(src, /\beffectiveTtft\s*=\s*liveTtft\s*\?\?\s*cloudAvgTtft\b/, '严禁将全局 cloudAvgTtft 混入当前会话 TTFT');
+  for (const field of ['sessionMatched', 'contextUsed', 'contextMax', 'cacheHit', 'lastTurnCacheHit', 'cacheSource', 'ccProStatus', 'ccProError']) {
+    assert.ok(src.includes(field), `orca-runtime.js 缺少契约字段: ${field}`);
+  }
+});

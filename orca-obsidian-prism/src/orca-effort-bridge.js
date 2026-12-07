@@ -11,6 +11,11 @@
   const TRIGGER_CLASS = 'op-effort-trigger';
   const NATIVE_SLOT_ATTR = 'data-orca-prism-effort-slot';
   const NATIVE_HOST_ATTR = 'data-orca-prism-native-effort-host';
+  const NATIVE_HOST_MODE_ATTR = 'data-orca-prism-native-effort-mode';
+  const NATIVE_CONTROL_ATTR = 'data-orca-prism-native-effort-control';
+  const NATIVE_ROW_ATTR = 'data-orca-prism-native-effort-row';
+  const NATIVE_EMPTY_ROW_ATTR = 'data-orca-prism-native-effort-empty-row';
+  const NATIVE_VIEWPORT_ATTR = 'data-orca-prism-native-viewport';
 
   function createEffortSliderBridge({ getConfig, isDarkTheme, onOpenStateChange } = {}) {
     const doc = document;
@@ -38,6 +43,7 @@
     let nativeLastMs = 0;
     let lastNativeSig = '';
     let lastNativeVal = '';
+    let lastNonUltracodeVal = '';
 
     let lastPtr = { x: -9999, y: -9999 };
     let lastPopoverSig = '';
@@ -84,16 +90,29 @@
     };
 
     /**
-     * 读取当前 Orca 活跃会话的推理强度快照（自适应强制排第一位）
+     * 读取当前 Orca 活跃会话的推理强度快照（自适应强制排第一位，剥离 Ultracode / arguments 非档位项）
      */
     function readEffortSnapshot() {
       const br = getBridge();
       if (!br) return null;
       const st = br.readOrcaFiberState();
-      if (!st?.effortOption?.kind?.choices?.length) return null;
+      const rawChoices = st?.effortOption?.kind?.choices;
+      if (!Array.isArray(rawChoices) || !rawChoices.length) return null;
 
-      const sorted = br.sortEffortChoicesAdaptiveFirst(st.effortOption.kind.choices);
+      // 新版 Orca（如 Claude 模型）会在 effort choices 中混入 ultracode / arguments，
+      // 与 Orca 原生 iHe() 保持一致，将其从滑块档位中剥离，保留原生 Ultracode 开关独立控制
+      const sliderChoices = rawChoices.filter((ch) => {
+        const v = String(ch?.value ?? ch?.effort ?? ch?.id ?? '').trim().toLowerCase();
+        return v !== 'ultracode' && v !== 'arguments';
+      });
+      const effectiveChoices = sliderChoices.length >= 2 ? sliderChoices : rawChoices;
+
+      const sorted = br.sortEffortChoicesAdaptiveFirst(effectiveChoices);
       const curVal = String(st.effortOption.kind.currentValue || '');
+      const isUltracodeActive = curVal.trim().toLowerCase() === 'ultracode';
+      if (!isUltracodeActive && curVal) {
+        lastNonUltracodeVal = curVal;
+      }
       const curKey = br.normalizeEffortKey(curVal);
       const modelVal = String(st.modelOption?.kind?.currentValue || '');
       const modelChoice = (st.modelOption?.kind?.choices || []).find((c) => String(c.value) === modelVal);
@@ -110,13 +129,27 @@
         };
       });
 
-      let currentIndex = levels.findIndex((lv) => lv.value === curVal || lv.effort === curKey);
+      let currentIndex = -1;
+      if (isUltracodeActive) {
+        if (lastNonUltracodeVal) {
+          currentIndex = levels.findIndex((lv) => lv.value === lastNonUltracodeVal);
+        }
+        if (currentIndex < 0) {
+          currentIndex = levels.findIndex((lv) => lv.effort === 'xhigh' || lv.value === 'xhigh');
+        }
+        if (currentIndex < 0) {
+          currentIndex = Math.max(0, levels.length - 1);
+        }
+      } else {
+        currentIndex = levels.findIndex((lv) => lv.value === curVal || lv.effort === curKey);
+      }
       if (currentIndex < 0) currentIndex = 0;
 
       return {
         fiberState: st,
         modelLabel,
         isClaude: /claude|opus|sonnet|haiku/i.test(modelLabel),
+        isUltracodeActive,
         levels,
         currentIndex,
         current: levels[currentIndex] || levels[0],
@@ -267,6 +300,7 @@
           if (hit) {
             br.commitOrcaOption(cur.fiberState, null, hit.value);
             syncChipsActive(chipsEl, hit.value);
+            if (nativeHostEl && !isPopover) nativeHostEl.removeAttribute('data-ultracode');
             (isPopover ? popoverCrystal : nativeCrystal)?.wake?.();
           }
         },
@@ -281,6 +315,10 @@
         onVisualChange: (info) => {
           if (chipsEl && info) {
             const cur = readEffortSnapshot() || snap;
+            if (cur.isUltracodeActive) {
+              syncChipsActive(chipsEl, '__none__');
+              return;
+            }
             const lv = cur.levels[info.index];
             if (lv) syncChipsActive(chipsEl, lv.value);
           }
@@ -294,9 +332,14 @@
         const cur = readEffortSnapshot() || snap;
         br.commitOrcaOption(cur.fiberState, null, lv.value);
         syncChipsActive(chipsEl, lv.value);
+        if (nativeHostEl && !isPopover) nativeHostEl.removeAttribute('data-ultracode');
         setTimeout(() => handle?.refresh?.(), 40);
         (isPopover ? popoverCrystal : nativeCrystal)?.wake?.();
       });
+
+      if (snap.isUltracodeActive) {
+        syncChipsActive(chipsEl, '__none__');
+      }
 
       return handle;
     }
@@ -434,8 +477,206 @@
     }
 
     // ------------------------------------------------------------------------
-    // B. 自动增强 Orca 原生模型弹窗内的「推理强度」区域（整行通栏替换，隐藏原生重复按钮）
+    // B. 自动增强 Orca 原生模型弹窗内的「推理强度」区域（兼容新版胶囊滑块与旧版单选组，零误伤相邻开关）
     // ------------------------------------------------------------------------
+    function isInsidePrismOwned(el) {
+      return Boolean(
+        el?.closest?.(`[${NATIVE_SLOT_ATTR}="1"], #${POPOVER_ID}, [data-orca-prism-ignore="1"], .ces-root`)
+      );
+    }
+
+    function readStyleSafe(el) {
+      try {
+        return typeof G.getComputedStyle === 'function' ? G.getComputedStyle(el) : el?.style || null;
+      } catch {
+        return el?.style || null;
+      }
+    }
+
+    const INTERACTIVE_CONTROL_SEL =
+      'button, [role="switch"], [role="checkbox"], [role="radio"], [role="button"], input, select, a[href]';
+
+    function isInteractiveVisible(el, excludedEl) {
+      if (!el) return false;
+      if (excludedEl && (el === excludedEl || excludedEl.contains?.(el))) return false;
+      if (isInsidePrismOwned(el)) return false;
+      if (el.closest?.('.invisible, [hidden], [aria-hidden="true"]')) return false;
+      const cs = readStyleSafe(el);
+      if (cs) {
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        if (cs.opacity !== undefined && cs.opacity !== '' && Number(cs.opacity) <= 0.05) return false;
+      }
+      return true;
+    }
+
+    function hasVisibleInteractiveControls(container, excludedEl) {
+      if (!container) return false;
+      if (container.matches?.(INTERACTIVE_CONTROL_SEL) && isInteractiveVisible(container, excludedEl)) {
+        return true;
+      }
+      if (typeof container.querySelectorAll !== 'function') return false;
+      const candidates = container.querySelectorAll(INTERACTIVE_CONTROL_SEL);
+      for (const el of candidates) {
+        if (isInteractiveVisible(el, excludedEl)) return true;
+      }
+      return false;
+    }
+
+    function isFooterOnlyContainer(el, dlg) {
+      if (!el || el === dlg || !dlg?.contains?.(el)) return false;
+      if (el.querySelector?.('[role="listbox"]')) return false;
+      if (el.querySelector?.('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]')) return false;
+      return true;
+    }
+
+    function findNativeSliderElement(dlg) {
+      const selectorGroups = [
+        '[data-option-id="effort"] [role="slider"], [data-option-id="effort"] input[type="range"]',
+        '[role="slider"][aria-label*="推理" i], [role="slider"][aria-label*="effort" i], [role="slider"][aria-label*="thinking" i], input[type="range"][aria-label*="推理" i], input[type="range"][aria-label*="effort" i]',
+        '[role="slider"], input[type="range"]',
+      ];
+      for (const sel of selectorGroups) {
+        const list = dlg.querySelectorAll?.(sel) || [];
+        for (const el of list) {
+          if (isInsidePrismOwned(el)) continue;
+          if (el.closest?.('[role="listbox"]')) continue;
+          return el;
+        }
+      }
+      return null;
+    }
+
+    function resolveSliderEffortTarget(dlg, nativeSliderEl) {
+      if (!nativeSliderEl) return null;
+      // 优先精确锁定 Orca 新版 [data-option-id="effort"] 包裹层（仅覆盖左侧标签+胶囊滑块，绝不包含右侧开关）
+      let effortControlEl = nativeSliderEl.closest?.('[data-option-id="effort"]');
+      if (!effortControlEl || !dlg.contains(effortControlEl)) {
+        effortControlEl = nativeSliderEl;
+        let cur = nativeSliderEl.parentElement;
+        for (let i = 0; i < 3 && isFooterOnlyContainer(cur, dlg); i += 1, cur = cur.parentElement) {
+          if (cur.querySelector?.('button[data-slot="toggle"], [data-option-id]:not([data-option-id="effort"])')) {
+            break;
+          }
+          effortControlEl = cur;
+          if (cur.getAttribute?.('role') === 'group') break;
+        }
+      }
+
+      const parentRow = isFooterOnlyContainer(effortControlEl.parentElement, dlg) ? effortControlEl.parentElement : null;
+      // 如果 parentRow 同级还有开关容器（例如 Ultracode / 快速），将其标记为可排布的 inlineRowEl
+      const inlineRowEl =
+        parentRow &&
+        (parentRow.querySelector?.('button[data-slot="toggle"], [data-option-id]:not([data-option-id="effort"]), .invisible') ||
+          /\bflex\b/.test(String(parentRow.className || '')))
+          ? parentRow
+          : null;
+
+      const rowSection = inlineRowEl && isFooterOnlyContainer(inlineRowEl.parentElement, dlg) ? inlineRowEl.parentElement : null;
+      const rowsCol = rowSection && isFooterOnlyContainer(rowSection.parentElement, dlg) ? rowSection.parentElement : null;
+      const footerHost = rowsCol || rowSection || inlineRowEl || parentRow || effortControlEl.parentElement;
+      if (!footerHost || footerHost === dlg) return null;
+
+      let viewportEl = null;
+      for (let cur = footerHost; isFooterOnlyContainer(cur, dlg); cur = cur.parentElement) {
+        const cls = String(cur.className || '');
+        const hasVar = Boolean(cur.style?.getPropertyValue?.('--option-rows-height'));
+        if (hasVar || cls.includes('option-rows-height') || cls.includes('overflow-clip')) {
+          viewportEl = cur;
+          break;
+        }
+      }
+
+      return {
+        mode: 'slider',
+        footerHost,
+        inlineRowEl,
+        effortControlEl,
+        controlsToHide: [effortControlEl],
+        viewportEl,
+      };
+    }
+
+    function resolveLegacyRadioTarget(dlg) {
+      const radios = Array.from(dlg.querySelectorAll?.('button[role="radio"]') || []).filter(
+        (el) => !isInsidePrismOwned(el)
+      );
+      if (radios.length < 2) return null;
+
+      const rgCandidates = Array.from(dlg.querySelectorAll?.('[role="radiogroup"]') || []).filter(
+        (el) => !isInsidePrismOwned(el)
+      );
+      const radioGroup = rgCandidates[0] || radios[0].closest?.('[role="radiogroup"]') || radios[0].parentElement;
+      const footerHost = radioGroup?.parentElement;
+      if (!footerHost || footerHost === dlg) return null;
+
+      const controlsToHide = [radioGroup];
+      // 仅隐藏纯文本标题等非交互节点，严禁误隐旧版布局下可能并存的功能开关按钮
+      for (const child of Array.from(footerHost.children || [])) {
+        if (child === radioGroup || isInsidePrismOwned(child)) continue;
+        if (child.getAttribute?.(NATIVE_SLOT_ATTR) === '1') continue;
+        if (hasVisibleInteractiveControls(child, radioGroup)) continue;
+        const toggleSel = '[data-slot="toggle"], [data-option-id]:not([data-option-id="effort"])';
+        if (child.matches?.(toggleSel) || child.querySelector?.(toggleSel)) continue;
+        controlsToHide.push(child);
+      }
+
+      return {
+        mode: 'legacy',
+        footerHost,
+        inlineRowEl: null,
+        effortControlEl: radioGroup,
+        controlsToHide,
+        viewportEl: null,
+      };
+    }
+
+    function findNativeEffortTarget(dlg) {
+      const sliderEl = findNativeSliderElement(dlg);
+      if (sliderEl) {
+        const resolved = resolveSliderEffortTarget(dlg, sliderEl);
+        if (resolved) return resolved;
+      }
+      return resolveLegacyRadioTarget(dlg);
+    }
+
+    function clearNativeEnhancementAttrs() {
+      const attrs = [
+        NATIVE_HOST_ATTR,
+        NATIVE_HOST_MODE_ATTR,
+        NATIVE_CONTROL_ATTR,
+        NATIVE_ROW_ATTR,
+        NATIVE_EMPTY_ROW_ATTR,
+        NATIVE_VIEWPORT_ATTR,
+      ];
+      for (const attr of attrs) {
+        for (const el of doc.querySelectorAll(`[${attr}]`)) {
+          el.removeAttribute(attr);
+        }
+      }
+    }
+
+    function applyNativeEnhancementMarks(target) {
+      if (!target) return;
+      target.footerHost.setAttribute(NATIVE_HOST_ATTR, '1');
+      target.footerHost.setAttribute(NATIVE_HOST_MODE_ATTR, target.mode);
+      if (target.viewportEl) {
+        target.viewportEl.setAttribute(NATIVE_VIEWPORT_ATTR, '1');
+      }
+      for (const ctrl of target.controlsToHide) {
+        ctrl?.setAttribute?.(NATIVE_CONTROL_ATTR, '1');
+      }
+      if (target.inlineRowEl && target.inlineRowEl !== target.effortControlEl && target.inlineRowEl !== target.footerHost) {
+        const hasOtherControls = hasVisibleInteractiveControls(target.inlineRowEl, target.effortControlEl);
+        if (hasOtherControls) {
+          target.inlineRowEl.removeAttribute(NATIVE_EMPTY_ROW_ATTR);
+          target.inlineRowEl.setAttribute(NATIVE_ROW_ATTR, '1');
+        } else {
+          target.inlineRowEl.removeAttribute(NATIVE_ROW_ATTR);
+          target.inlineRowEl.setAttribute(NATIVE_EMPTY_ROW_ATTR, '1');
+        }
+      }
+    }
+
     function disposeNativeEnhancement() {
       if (nativeRaf) {
         cancelAnimationFrame(nativeRaf);
@@ -455,13 +696,8 @@
         nativeHostEl.remove();
         nativeHostEl = null;
       }
-      if (nativeContainerEl) {
-        nativeContainerEl.removeAttribute(NATIVE_HOST_ATTR);
-        nativeContainerEl = null;
-      }
-      for (const staleHost of doc.querySelectorAll(`[${NATIVE_HOST_ATTR}]`)) {
-        staleHost.removeAttribute(NATIVE_HOST_ATTR);
-      }
+      nativeContainerEl = null;
+      clearNativeEnhancementAttrs();
       lastNativeSig = '';
       lastNativeVal = '';
     }
@@ -473,17 +709,20 @@
       }
       const dialogs = doc.querySelectorAll('[role="dialog"]');
       let targetDialog = null;
+      let nativeTarget = null;
       for (const dlg of dialogs) {
         if (dlg.id === POPOVER_ID) continue;
-        const radios = dlg.querySelectorAll('button[role="radio"]');
         const hasSearch = dlg.querySelector('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]');
-        if (radios.length >= 2 && hasSearch && getBridge()?.isVisibleElement(dlg)) {
+        if (!hasSearch || !getBridge()?.isVisibleElement(dlg)) continue;
+        const resolved = findNativeEffortTarget(dlg);
+        if (resolved) {
           targetDialog = dlg;
+          nativeTarget = resolved;
           break;
         }
       }
 
-      if (!targetDialog) {
+      if (!targetDialog || !nativeTarget) {
         if (nativeHostEl || nativeContainerEl) disposeNativeEnhancement();
         return;
       }
@@ -494,38 +733,44 @@
         return;
       }
 
-      const levelsSig = `${snap.modelLabel}|${snap.levels.map((lv) => lv.value).join(',')}`;
-      const curVal = String(snap.current?.value || '');
+      const levelsSig = `${snap.modelLabel}|${nativeTarget.mode}|${snap.levels.map((lv) => lv.value).join(',')}`;
+      const curVal = snap.isUltracodeActive ? 'ultracode' : String(snap.current?.value || '');
 
-      if (nativeHostEl && targetDialog.contains(nativeHostEl) && levelsSig === lastNativeSig) {
+      if (
+        nativeHostEl &&
+        targetDialog.contains(nativeHostEl) &&
+        nativeContainerEl === nativeTarget.footerHost &&
+        levelsSig === lastNativeSig
+      ) {
+        // React 重渲染或切换模型开关时，实时同步隐藏标记与右侧开关行显隐状态
+        applyNativeEnhancementMarks(nativeTarget);
+        if (snap.isUltracodeActive) nativeHostEl.setAttribute('data-ultracode', '1');
+        else nativeHostEl.removeAttribute('data-ultracode');
+
         if (curVal !== lastNativeVal) {
           lastNativeVal = curVal;
           const valEl = nativeHostEl.querySelector('[data-ef="val"]');
           const chipsEl = nativeHostEl.querySelector('[data-ef="chips"]');
           if (valEl && snap.current) valEl.textContent = snap.current.label;
-          if (chipsEl) syncChipsActive(chipsEl, curVal);
+          if (chipsEl) syncChipsActive(chipsEl, snap.isUltracodeActive ? '__none__' : curVal);
         }
         nativeSlider?.refresh?.();
         return;
       }
 
       disposeNativeEnhancement();
-      const radios = targetDialog.querySelectorAll('button[role="radio"]');
-      const radioGroup =
-        targetDialog.querySelector('[role="radiogroup"]') ||
-        radios[0]?.closest?.('[role="radiogroup"]') ||
-        radios[0]?.parentElement;
-      const footerHost = radioGroup?.parentElement;
+      const { footerHost } = nativeTarget;
       if (!footerHost) return;
 
-      // 在原生底部容器打标：由 CSS 切换为通栏块级布局并无损隐藏原生标题与重复单选按钮
-      footerHost.setAttribute(NATIVE_HOST_ATTR, '1');
+      // 在原生底部容器与推理控件精准打标：保留右侧 Ultracode / 快速 等独立开关可见可点
       nativeContainerEl = footerHost;
+      applyNativeEnhancementMarks(nativeTarget);
 
       const slot = doc.createElement('div');
       slot.className = 'op-native-effort-slot';
       slot.setAttribute(NATIVE_SLOT_ATTR, '1');
       slot.setAttribute('data-orca-prism-ignore', '1');
+      if (snap.isUltracodeActive) slot.setAttribute('data-ultracode', '1');
       slot.innerHTML = `
         <div class="op-effort-pop-head op-native-effort-head">
           <span class="op-effort-pop-title"><span class="op-effort-pop-dot"></span>推理强度 · 星空水晶轨</span>
@@ -588,7 +833,7 @@
         popoverEl = null;
       }
       for (const el of doc.querySelectorAll(`.${TRIGGER_CLASS}, [${NATIVE_SLOT_ATTR}]`)) el.remove();
-      for (const el of doc.querySelectorAll(`[${NATIVE_HOST_ATTR}]`)) el.removeAttribute(NATIVE_HOST_ATTR);
+      clearNativeEnhancementAttrs();
       doc.getElementById('ag-codex-effort-slider-styles')?.remove();
     }
 
@@ -633,6 +878,7 @@
           current: snap?.current?.effort || null,
           crystalMode: popoverCrystal?.getDebugState?.()?.rendererMode || nativeCrystal?.getDebugState?.()?.rendererMode || 'idle',
           nativeEnhanced: Boolean(nativeHostEl && nativeHostEl.isConnected),
+          nativeMode: nativeContainerEl?.getAttribute?.(NATIVE_HOST_MODE_ATTR) || null,
           nativeCrystalMode: nativeCrystal?.getDebugState?.()?.rendererMode || 'idle',
           hasTrigger: Boolean(doc.querySelector(`.${TRIGGER_CLASS}`)),
         };
@@ -648,7 +894,7 @@
         popoverEl?.remove();
         popoverEl = null;
         for (const el of doc.querySelectorAll(`.${TRIGGER_CLASS}, [${NATIVE_SLOT_ATTR}]`)) el.remove();
-        for (const el of doc.querySelectorAll(`[${NATIVE_HOST_ATTR}]`)) el.removeAttribute(NATIVE_HOST_ATTR);
+        clearNativeEnhancementAttrs();
         doc.getElementById('ag-codex-effort-slider-styles')?.remove();
       },
     };

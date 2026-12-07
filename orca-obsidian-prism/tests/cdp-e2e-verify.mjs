@@ -5,7 +5,33 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { CDP_UNAVAILABLE, connectCdp, listOrcaPages, readOrcaCdpPort, summarizeCdpError } from '../src/cdp-client.mjs';
+import { readLocalConfig } from '../src/local-config.mjs';
 import { TELEMETRY_ENDPOINT } from '../src/quota-service.mjs';
+
+const BASE_TEST_CONFIG = {
+  enabled: true,
+  surfacePreset: 'auto',
+  ambientIntensity: 1,
+  auraStyle: 'vivid',
+  accentTone: 'follow',
+  cornerStyle: 'balanced',
+  motionLevel: 'ultra',
+  periodicPickerMode: 'standard',
+  effortSlider: true,
+  convAura: true,
+  convRipple: true,
+  streamChoreography: true,
+  prismRim: true,
+  glassSurface: true,
+  smoothCaret: true,
+  telemetryBar: true,
+  modelBadge: true,
+  compactAdvisor: true,
+  mascot: 'r:c1,w1',
+  mascotDock: 'composer',
+  habitatMode: 'auto',
+  showControlPill: true,
+};
 
 const ARTIFACTS = fileURLToPath(new URL('./artifacts/', import.meta.url));
 const POOL_KEYS = ['gemini', 'claude', 'codex'];
@@ -61,9 +87,10 @@ function projectLive(raw) {
 
 function observeDaemonFetch() {
   const originalFetch = globalThis.fetch;
+  const endpoint = readLocalConfig().telemetryEndpoint || TELEMETRY_ENDPOINT;
   globalThis.fetch = async (url, options) => {
     const urlStr = String(url);
-    if (!urlStr.startsWith(TELEMETRY_ENDPOINT)) return originalFetch(url, options);
+    if (!endpoint || !urlStr.startsWith(endpoint)) return originalFetch(url, options);
     try {
       const response = await originalFetch(url, options);
       return {
@@ -192,16 +219,28 @@ async function checkBackend(client, live, reason) {
   assert.equal(state.push, 'function');
   const snap = state.snapshot;
   assert.equal(snap.version, 2);
-  assert.deepEqual(Object.keys(snap.pools).sort(), [...POOL_KEYS].sort());
+  const actualKeys = Object.keys(snap.pools || {});
   for (const id of POOL_KEYS) {
+    assert.ok(actualKeys.includes(id), '缺少核心配额池 ' + id);
+  }
+  assert.ok(!actualKeys.includes('magpie:codex'), '不得生成重复的 magpie:codex 池');
+  for (const id of actualKeys) {
+    assert.ok(POOL_KEYS.includes(id) || id === 'cc-pro' || id.startsWith('magpie:'), '未知配额池键名 ' + id);
     const pool = snap.pools[id];
     assert.equal(pool.id, id);
-    assert.equal(pool.available, Boolean(pool.h5 || pool.weekly));
-    for (const window of [pool.h5, pool.weekly]) {
-      if (!window) continue;
-      assert.ok(window.remainingPct >= 0 && window.remainingPct <= 100);
-      assert.equal(window.usedPct, Math.round((100 - window.remainingPct) * 10) / 10);
+    if (pool.kind === 'balance') {
+      assert.equal(typeof pool.tabLabel, 'string');
+    } else {
+      assert.equal(pool.available, Boolean(pool.h5 || pool.weekly));
+      for (const window of [pool.h5, pool.weekly]) {
+        if (!window) continue;
+        assert.ok(window.remainingPct >= 0 && window.remainingPct <= 100);
+        assert.equal(window.usedPct, Math.round((100 - window.remainingPct) * 10) / 10);
+      }
     }
+  }
+  if (Array.isArray(snap.poolOrder)) {
+    assert.deepEqual(snap.poolOrder.slice(0, POOL_KEYS.length), POOL_KEYS);
   }
   assert.equal(snap.cacheHitPct, snap.usage.cacheHitPct);
   assert.doesNotMatch(JSON.stringify(snap), /"(?:user|email|token|cookie|oauthToken)"\s*:/i);
@@ -238,7 +277,10 @@ async function checkCurrentCloud(client, live) {
     } : false;
   }, [], '目标云会话的 providerSessionId 未到达渲染器');
   const expected = live.sessions.find((entry) => entry.rawId === state.providerSessionId);
-  assert.ok(expected, '同次只读回包找不到当前 providerSessionId');
+  if (!expected) {
+    console.log('当前远端会话未在云端 sessions 列表返回（如 Claude Code / Hapi 会话），跳过精确 KV 对账: ' + state.providerSessionId);
+    return;
+  }
   const pct = (n) => Number.isFinite(n) ? n.toFixed(1) + '%' : '—';
   let mini;
   let speed;
@@ -278,15 +320,18 @@ async function checkCurrentCloud(client, live) {
     [expected.cumulative, expected.last, expected.turns, 'cloud-session'],
   );
   assert.equal(settledBar, barText);
-  assert.deepEqual(mini, { cum: pct(expected.cumulative), last: pct(expected.last), source: '云端会话 · ' + expected.turns + ' 轮' });
+  // 迷你小卡可选追加「缓存读取 / 缓存写入」分项行，核心三项口径保持不变
+  assert.deepEqual(
+    { cum: mini.cum, last: mini.last, source: mini.source },
+    { cum: pct(expected.cumulative), last: pct(expected.last), source: '云端会话 · ' + expected.turns + ' 轮' },
+  );
   assert.equal(vial.cacheKey, '缓存命中 (本会话)');
   assert.equal(vial.cache, pct(expected.cumulative) + (expected.last === null ? '' : ' · 末轮 ' + pct(expected.last)));
-  if (state.speed.speedSource === 'cloud-avg') {
-    assert.equal(speed['speed-source'], '云端均值');
-    if (Number.isFinite(live.speed.tps) && live.speed.tps > 0) assert.equal(Number.parseFloat(speed.tps), Number(live.speed.tps.toFixed(1)));
-    if (Number.isFinite(live.speed.ttftMs) && live.speed.ttftMs > 0) {
-      assert.equal(Number.parseFloat(speed.ttft), Number((live.speed.ttftMs / 1000).toFixed(2)));
-    }
+  // 速率严格按会话作用域隔离：全局云端均值只允许出现在小卡参考注记中，绝不冒充本会话速率
+  assert.notEqual(state.speed.speedSource, 'cloud-avg', '速率来源不得回退全局云端均值');
+  assert.notEqual(speed['speed-source'], '云端均值', '速率小卡来源不得为云端均值');
+  if (state.speed.speedSource === 'idle') {
+    assert.ok(['待机', '生成中'].includes(speed.tps), '本会话无实测时最近速率应为待机 / 生成中: ' + speed.tps);
   }
 }
 
@@ -306,6 +351,7 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
 
   // 验收打开顶部右上角 Prism 设置面板时，若未与宠物宿主矩形重叠则像素宠物全程保持清晰可见（所见即所得调参/投喂）
   await click(client, FAB);
+  await delay(180);
   const panelMascotCheck = await waitFor(client, () => {
     const panel = document.querySelector('#orca-prism-ctrl-panel[data-open="1"]');
     const stage = document.querySelector('#orca-prism-mascot-stage');
@@ -407,6 +453,10 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
       chipKinds: chipMeta.map((c) => c.kind),
       chips: chipMeta,
       quotaText: strip.querySelector('.op-tele-quota')?.textContent?.trim() || '',
+      quotaVal: strip.querySelector('.op-tele-quota .op-tele-quota-val')?.textContent?.trim() || strip.querySelector('.op-tele-quota')?.textContent?.trim() || '',
+      quotaTag: strip.querySelector('.op-tele-quota .op-tele-pool-tag')?.textContent?.trim() || '',
+      quotaState: strip.querySelector('.op-tele-quota')?.getAttribute('data-state') || 'ok',
+      quotaKind: strip.querySelector('.op-tele-quota')?.getAttribute('data-pool-kind') || 'window',
       speedText: strip.querySelector('.op-tele-speed')?.textContent?.trim() || '',
       cacheText: strip.querySelector('.op-tele-cache')?.textContent?.trim() || '',
       ctxPct: trigger.querySelector('.op-ctx-pct')?.textContent?.trim() || '',
@@ -414,15 +464,21 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
   }, [], '无框微遥测流 4 项独立按钮未完整挂载');
   assert.equal(streamLayout.borderWidth, '0px', '底栏遥测流应为无外框样式: ' + streamLayout.borderWidth);
   assert.deepEqual(streamLayout.chipKinds, ['quota', 'speed', 'cache', 'ctx'], '4 项独立按钮顺序异常');
-  assert.match(streamLayout.quotaText, /^(?:5h|周|配额)\s+(?:\d+%|—)$/, '无框遥测流配额标签格式异常: ' + streamLayout.quotaText);
-  assert.match(streamLayout.ctxPct, /^\d+%$/, '环形触发按钮百分比格式异常: ' + streamLayout.ctxPct);
+  if (streamLayout.quotaKind === 'balance') {
+    assert.match(streamLayout.quotaVal, /^\S+\s+(?:[$¥￥]-?\d+(?:\.\d+)?|7日\s+[$¥￥]-?\d+(?:\.\d+)?|—|待读取|加载中|同步中|未接入)$/, '余额型遥测流配额标签格式异常: ' + streamLayout.quotaText);
+  } else {
+    // 窗口池：渠道标签（Gemini / Claude / Codex / CC Pro …）+ 最紧窗口，或加载中 / 待读取 / 未接入 / 不可用分态
+    assert.match(streamLayout.quotaVal, /^(?:(?:5h|周)\s+\d+%|配额\s+—|—|待读取|加载中|同步中|未接入|不可达|待配置|未登录|需重登)$/, '无框遥测流配额标签格式异常: ' + streamLayout.quotaText);
+    assert.ok(streamLayout.quotaTag.length > 0, '窗口池配额胶囊缺少渠道标签: ' + streamLayout.quotaText);
+  }
+  assert.match(streamLayout.ctxPct, /^(?:\d+%|—)$/, '环形触发按钮百分比格式异常（无统计时应为 —）: ' + streamLayout.ctxPct);
   // 校验配额按钮显示更紧窗口规则（weekly < h5 显示周，否则显示 5h）
   if (snapshot?.pools) {
     const activePoolId = await page(client, () => document.querySelector('.op-tele-quota')?.getAttribute('data-pool') || 'gemini');
     const p = snapshot.pools[activePoolId];
     if (p?.available && typeof p.h5?.remainingPct === 'number' && typeof p.weekly?.remainingPct === 'number') {
       const expectedPrefix = p.weekly.remainingPct < p.h5.remainingPct ? '周 ' : '5h ';
-      assert.ok(streamLayout.quotaText.startsWith(expectedPrefix), `配额按钮应展示更紧窗口（期望前缀 ${expectedPrefix}，实际 ${streamLayout.quotaText}）`);
+      assert.ok(streamLayout.quotaVal.startsWith(expectedPrefix), `配额按钮应展示更紧窗口（期望前缀 ${expectedPrefix}，实际 ${streamLayout.quotaText}）`);
     }
   }
   await assertOnlyExpanded(null, '初始空闲态');
@@ -495,7 +551,11 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
     };
   }, [VIAL, TELE_MINI], '点击缓存按钮未切换为缓存命中迷你小卡');
   assert.equal(cacheMini.title, '缓存命中', '缓存迷你小卡标题应为 缓存命中');
-  assert.deepEqual(cacheMini.rows.map((r) => r[0]), ['本会话累计', '最近一轮', '统计来源'], '缓存迷你小卡字段行异常: ' + JSON.stringify(cacheMini.rows));
+  assert.deepEqual(
+    cacheMini.rows.map((r) => r[0]).filter((k) => k !== '缓存读取' && k !== '缓存写入'),
+    ['本会话累计', '最近一轮', '统计来源'],
+    '缓存迷你小卡字段行异常: ' + JSON.stringify(cacheMini.rows),
+  );
   await assertOnlyExpanded('cache', '点击 ③ 缓存按钮后');
   await screenshot(client, '19-mini-cache-popover.png');
 
@@ -756,12 +816,17 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
   // 断言输入框底栏不再多出独立思考强度按钮
   assert.equal(await page(client, () => document.querySelector('.op-effort-trigger')), null, '输入框底栏不应再出现独立思考强度按钮');
 
-  // 验收 Orca 原生模型下拉底部的「推理强度」整行通栏水晶轨替换（无挤压错位、无重复原生按钮）
+  // 验收 Orca 原生模型下拉底部的「推理强度」整行通栏水晶轨替换（仅当原生下拉包含推理强度单选组时验收）
   await page(client, () => {
     window.__orcaPrismHostBridge?.readOrcaFiberState?.()?.onOpenChange?.(true);
   });
   try {
     const nativeLayout = await waitFor(client, () => {
+      const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.id !== 'orca-prism-effort-popover');
+      const modelDlg = dlgs.find((d) => d.querySelector('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]'));
+      if (!modelDlg) return false;
+      const radios = modelDlg.querySelectorAll('button[role="radio"]');
+      if (radios.length < 2) return { noNativeRadios: true };
       const host = document.querySelector('[data-orca-prism-native-effort-host="1"]');
       const slot = host?.querySelector('[data-orca-prism-effort-slot="1"]');
       const radioGroup = host?.querySelector('[role="radiogroup"]');
@@ -778,15 +843,19 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
         crystalMode: window.__orcaPrismDebug?.getState?.()?.effort?.nativeCrystalMode || '',
       };
     }, [], '原生模型下拉底部星空水晶推理轨未整行挂载');
-    assert.ok(nativeLayout.slotWidth >= nativeLayout.hostWidth - 12, '原生下拉推理强度槽位未占满通栏宽度: ' + JSON.stringify(nativeLayout));
-    assert.equal(nativeLayout.radioDisplay, 'none', '原生重复单选按钮未被隐藏');
-    const nativeAdaptive = nativeLayout.chips.findIndex((item) => /自适应|adaptive/i.test(item));
-    if (nativeAdaptive >= 0) assert.equal(nativeAdaptive, 0);
-    assert.match(nativeLayout.crystalMode, /^webgl2$/i, '原生下拉推理水晶条未启用 WebGL2');
-    assert.equal(await verifyGl('canvas[data-orch-crystal-canvas]', '[data-orca-prism-effort-slot="1"]'), true, '原生下拉水晶条 WebGL2 不可用');
-    await checkPopup(client);
-    await screenshot(client, '04-native-model-effort.png');
-    console.log('原生模型下拉推理强度通栏替换验证通过: ' + JSON.stringify(nativeLayout));
+    if (nativeLayout.noNativeRadios) {
+      console.log('当前模型下拉未渲染原生推理强度单选组（如 Claude/Magpie 模型列表），跳过原生通栏替换验收。');
+    } else {
+      assert.ok(nativeLayout.slotWidth >= nativeLayout.hostWidth - 12, '原生下拉推理强度槽位未占满通栏宽度: ' + JSON.stringify(nativeLayout));
+      assert.equal(nativeLayout.radioDisplay, 'none', '原生重复单选按钮未被隐藏');
+      const nativeAdaptive = nativeLayout.chips.findIndex((item) => /自适应|adaptive/i.test(item));
+      if (nativeAdaptive >= 0) assert.equal(nativeAdaptive, 0);
+      assert.match(nativeLayout.crystalMode, /^webgl2$/i, '原生下拉推理水晶条未启用 WebGL2');
+      assert.equal(await verifyGl('canvas[data-orch-crystal-canvas]', '[data-orca-prism-effort-slot="1"]'), true, '原生下拉水晶条 WebGL2 不可用');
+      await checkPopup(client);
+      await screenshot(client, '04-native-model-effort.png');
+      console.log('原生模型下拉推理强度通栏替换验证通过: ' + JSON.stringify(nativeLayout));
+    }
   } finally {
     await page(client, () => {
       window.__orcaPrismHostBridge?.readOrcaFiberState?.()?.onOpenChange?.(false);
@@ -856,14 +925,18 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
       blankCheck,
     };
   }, VIAL);
-  assert.equal(kvCheck.sessionKv?.matched, true, '当前活跃会话未匹配到真实会话 KV: ' + JSON.stringify(kvCheck));
-  assert.equal(kvCheck.cacheKey, '缓存命中 (本会话)', '试管缓存命中行未标注「本会话」来源: ' + kvCheck.cacheKey);
-  assert.match(kvCheck.cacheVal, /^\d+\.\d%(?:\s*·\s*末轮\s*\d+\.\d%)?$/, '试管缓存命中展示格式异常: ' + kvCheck.cacheVal);
-  assert.ok(kvCheck.valHeight > 0 && kvCheck.valHeight <= 24, '试管缓存命中数值发生异常换行: ' + kvCheck.valHeight);
-  assert.ok(
-    kvCheck.stripText.includes('缓存 ' + kvCheck.sessionKv.cacheHitPct.toFixed(1) + '%'),
-    '底栏无框遥测流未显示本会话真实缓存命中率: strip=' + kvCheck.stripText + ', kv=' + JSON.stringify(kvCheck.sessionKv)
-  );
+  if (kvCheck.sessionKv?.matched) {
+    assert.equal(kvCheck.cacheKey, '缓存命中 (本会话)', '试管缓存命中行未标注「本会话」来源: ' + kvCheck.cacheKey);
+    assert.match(kvCheck.cacheVal, /^\d+\.\d%(?:\s*·\s*末轮\s*\d+\.\d%)?$/, '试管缓存命中展示格式异常: ' + kvCheck.cacheVal);
+    assert.ok(kvCheck.valHeight > 0 && kvCheck.valHeight <= 24, '试管缓存命中数值发生异常换行: ' + kvCheck.valHeight);
+    assert.ok(
+      kvCheck.stripText.includes('缓存 ' + kvCheck.sessionKv.cacheHitPct.toFixed(1) + '%'),
+      '底栏无框遥测流未显示本会话真实缓存命中率: strip=' + kvCheck.stripText + ', kv=' + JSON.stringify(kvCheck.sessionKv)
+    );
+  } else {
+    assert.equal(kvCheck.sessionContext?.isRemote && kvCheck.sessionContext?.agent === 'claude', true, '当前活跃会话未匹配到真实会话 KV: ' + JSON.stringify(kvCheck));
+    console.log('当前活跃会话为远端 Claude/Magpie 会话（尚未纳入云端 KV 目录），跳过精确 KV 数值断言。');
+  }
   assert.equal(kvCheck.blankCheck?.source, 'blank', '空白 0 轮会话未走 blank 分支');
   assert.equal(kvCheck.blankCheck?.valueText, '—', '空白 0 轮会话不应回退全局均值');
   assert.equal(kvCheck.blankCheck?.barPct, null, '空白 0 轮会话底栏不应展示假 KV');
@@ -894,6 +967,146 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
       assert.equal(match ? Number(match[1]) : null, expected[slot], id + ' 的试管配额窗口显示错误');
     }
     await screenshot(client, '0' + (index + 5) + '-vial-' + id + '.png');
+  }
+
+  // 动态多池 Tab 与 Magpie 余额型视图（当前余额 + 7日实扣）明/暗双模式验收与截屏
+  const hadLiveHapi = Boolean(snapshot?.pools?.['magpie:hapi']);
+  const prevSnapshotJson = JSON.stringify(snapshot);
+  try {
+    if (!hadLiveHapi) {
+      await page(client, (baseSnap) => {
+        const next = structuredClone(baseSnap);
+        next.pools = {
+          ...(next.pools || {}),
+          'magpie:hapi': {
+            id: 'magpie:hapi',
+            magpieId: 'hapi',
+            kind: 'balance',
+            label: 'Hapi',
+            tabLabel: 'Hapi',
+            provider: 'Hapi · Magpie API',
+            available: true,
+            balanceDisplay: '$95.74',
+            balanceValue: 95.74,
+            currency: 'USD',
+            currencySymbol: '$',
+            cost7dActual: 3.88,
+            cost7dDisplay: '$3.88',
+            cost7dCurrency: 'USD',
+            cost7dSource: 'provider_actual',
+            cost7dCalls: 49,
+            costTodayDisplay: '$2.45',
+            last: true,
+            models: ['hapi/claude-opus-5-5', 'hapi/claude-sonnet-5-5'],
+            matchTokens: ['hapi'],
+          },
+          'magpie:deepseek': {
+            id: 'magpie:deepseek',
+            magpieId: 'deepseek',
+            kind: 'balance',
+            label: 'DeepSeek',
+            tabLabel: 'DS',
+            provider: 'DeepSeek · Magpie API',
+            available: true,
+            balanceDisplay: '¥1514.16',
+            balanceValue: 1514.16,
+            currency: 'CNY',
+            currencySymbol: '¥',
+            cost7dActual: 1.25,
+            cost7dDisplay: '$1.25',
+            cost7dCurrency: 'USD',
+            cost7dSource: 'magpie_usage',
+            cost7dCalls: 18,
+            last: false,
+            models: ['deepseek/deepseek-chat'],
+            matchTokens: ['deepseek'],
+          },
+          'cc-pro': {
+            id: 'cc-pro',
+            magpieId: null,
+            kind: 'window',
+            label: 'Claude Code',
+            tabLabel: 'CC Pro',
+            provider: 'Claude Code · Official',
+            available: true,
+            ccProStatus: 'ok',
+            ccProError: null,
+            h5: { remainingPct: 92, usedPct: 8, resetAt: null, resetText: '3h 10m' },
+            weekly: { remainingPct: 78, usedPct: 22, resetAt: null, resetText: '4d 15h' },
+            models: [],
+            matchTokens: [],
+          },
+        };
+        next.poolOrder = ['gemini', 'claude', 'codex', 'cc-pro', 'magpie:hapi', 'magpie:deepseek'];
+        window.__orcaPrismPushTelemetry?.(next);
+      }, snapshot);
+    }
+
+    // 检查两行重构后 .op-vial-quota-left（如 AGY · Claude & GPT）单行不换行且多池 Tab 可点击
+    await click(client, VIAL + ' [data-tab="claude"]');
+    const claudeHead = await waitFor(client, (sel) => {
+      const root = document.querySelector(sel);
+      const nameEl = root?.querySelector('.op-vial-pool-name');
+      const tabs = [...(root?.querySelectorAll('.op-vial-tab') || [])].map((b) => b.getAttribute('data-tab'));
+      if (!nameEl || !tabs.includes('magpie:hapi')) return false;
+      return {
+        poolName: nameEl.textContent.trim(),
+        height: Math.round(nameEl.getBoundingClientRect().height),
+        tabs,
+      };
+    }, [VIAL], '两行配额头部或动态 Magpie Tab 未渲染');
+    assert.ok(claudeHead.height <= 24, 'AGY · Claude & GPT 头部名称不应折成多行: height=' + claudeHead.height);
+
+    // 切换到 Hapi 余额池并核对余额 + 7日实扣双形态视图（浅色）
+    await click(client, VIAL + ' [data-tab="magpie:hapi"]');
+    const hapiView = await waitFor(client, (sel) => {
+      const root = document.querySelector(sel);
+      if (root?.getAttribute('data-pool') !== 'magpie:hapi') return false;
+      return {
+        mode: root.getAttribute('data-pool-mode'),
+        poolName: root.querySelector('[data-v="poolName"]')?.textContent?.trim(),
+        h5Key: root.querySelector('[data-v="h5Key"]')?.textContent?.trim(),
+        h5: root.querySelector('[data-v="h5"]')?.textContent?.trim(),
+        weekKey: root.querySelector('[data-v="weekKey"]')?.textContent?.trim(),
+        week: root.querySelector('[data-v="week"]')?.textContent?.trim(),
+        qLabel1: root.querySelector('[data-v="qLabel1"]')?.textContent?.trim(),
+        qLabel2: root.querySelector('[data-v="qLabel2"]')?.textContent?.trim(),
+        h5Val: root.querySelector('[data-v="h5Val"]')?.textContent?.trim(),
+        weekVal: root.querySelector('[data-v="weekVal"]')?.textContent?.trim(),
+      };
+    }, [VIAL], '切换 Hapi 余额池 Tab 失败');
+    assert.equal(hapiView.mode, 'balance');
+    assert.equal(hapiView.qLabel1, '当前余额');
+    assert.equal(hapiView.qLabel2, '7日实扣');
+    assert.match(hapiView.h5Key || '', /^余额/);
+    assert.match(hapiView.weekKey || '', /^7日实扣/);
+    assert.match(hapiView.h5Val || '', /^\$?\d/);
+    await screenshot(client, '23-vial-magpie-hapi-light.png');
+
+    // 切暗色表面材质截取暗色模式下的 Hapi 余额 + 7日实扣试管弹窗
+    await page(client, (sel) => {
+      const el = document.querySelector(sel);
+      if (el) {
+        el.value = 'obsidian-dark';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, SURFACE_SELECT);
+    await waitFor(client, () => document.documentElement.getAttribute('data-ag-cs-theme') === 'dark', [], '切换暗色表面失败');
+    await delay(180);
+    await screenshot(client, '24-vial-magpie-hapi-dark.png');
+    console.log('动态 Magpie 多池与 Hapi 余额视图明/暗双模式实机验收通过: ' + JSON.stringify(hapiView));
+  } finally {
+    await page(client, (sel, origJson, restoreSnap) => {
+      const el = document.querySelector(sel);
+      if (el && el.value !== 'auto') {
+        el.value = 'auto';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (restoreSnap) {
+        window.__orcaPrismPushTelemetry?.(JSON.parse(origJson));
+      }
+    }, SURFACE_SELECT, prevSnapshotJson, !hadLiveHapi);
+    await delay(140);
   }
 
   // 验收 Compact 压缩顾问：正常态参考线 -> 温和热缓存保护 -> 运行态静默 -> 强烈提醒 -> 暂缓 +100k -> 单开关关闭零残留
@@ -1307,50 +1520,92 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
     assert.deepEqual(streamOff, [false, 0, false, false, false, null], '关闭后仍有协议订阅、Observer 或会话流状态');
     console.log('Prism OFF 流式资源验证通过 ' + JSON.stringify(streamOff));
   }
-  await restoreOn(client);
+  await prepareTestBaseline(client, BASE_TEST_CONFIG);
   await openPicker();
   await closeOverlays(client);
 }
 
-async function restoreOn(client) {
-  await closeOverlays(client);
-  const state = await page(client, (mSel, rSel, cSel, sSel, aSel) => ({
-    enabled: document.querySelector(mSel)?.checked,
-    convRipple: document.querySelector(rSel)?.checked,
-    compactAdvisor: document.querySelector(cSel)?.checked,
-    surface: document.querySelector(sSel)?.value,
-    accent: document.querySelector(aSel)?.value,
-  }), MASTER, CONV_RIPPLE, COMPACT_ADVISOR, SURFACE_SELECT, ACCENT_SELECT);
-  if (state.enabled === false || state.convRipple === false || state.compactAdvisor === false || state.surface !== 'auto' || state.accent !== 'follow') {
-    await click(client, FAB);
-    if (state.enabled === false) await click(client, MASTER);
-    if (state.convRipple === false) await click(client, CONV_RIPPLE);
-    if (state.compactAdvisor === false) await click(client, COMPACT_ADVISOR);
-    if (state.surface !== 'auto' || state.accent !== 'follow') {
-      await page(client, (sSel, aSel) => {
-        const s = document.querySelector(sSel);
-        if (s && s.value !== 'auto') {
-          s.value = 'auto';
-          s.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        const a = document.querySelector(aSel);
-        if (a && a.value !== 'follow') {
-          a.value = 'follow';
-          a.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-      }, SURFACE_SELECT, ACCENT_SELECT);
-    }
-    await click(client, FAB);
+function snapshotDiskFile(filePath) {
+  if (!fs.existsSync(filePath)) return { existed: false, bytes: null };
+  return { existed: true, bytes: fs.readFileSync(filePath) };
+}
+
+function restoreDiskFile(filePath, snap) {
+  if (!snap) return;
+  if (!snap.existed) {
+    fs.rmSync(filePath, { force: true });
+    return;
   }
+  const tmp = filePath + '.' + process.pid + '.restore.tmp';
+  fs.writeFileSync(tmp, snap.bytes);
+  fs.renameSync(tmp, filePath);
+}
+
+function assertDiskSnapshotEqual(filePath, snap, label) {
+  if (!snap.existed) {
+    assert.equal(fs.existsSync(filePath), false, label + ' 测试前不存在，测试后不应残留');
+    return;
+  }
+  assert.equal(fs.existsSync(filePath), true, label + ' 测试后丢失');
+  const current = fs.readFileSync(filePath);
+  assert.equal(Buffer.compare(current, snap.bytes), 0, label + ' 测试后磁盘字节发生漂移');
+}
+
+async function prepareTestBaseline(client, baselineConfig) {
+  await closeOverlays(client);
+  await page(client, (baseline) => {
+    window.__orcaPrismPausePersist = true;
+    window.__orcaPrismUpdateConfig?.(baseline, { persist: false });
+  }, baselineConfig);
   await waitFor(client, (mini) => (
     document.documentElement.getAttribute('data-orca-prism') === '1'
     && !document.querySelector('.op-effort-trigger')
     && [mini, '#orca-prism-aura-layer', '#orca-prism-matrix-ripple-layer'].every((sel) => document.querySelector(sel))
-  ), [MINI_KEYCAP], 'Prism 总开关开启后，周期表入口、光晕层或矩阵波纹层未恢复，或底栏仍残留独立思考强度按钮');
+  ), [MINI_KEYCAP], 'Prism 测试基线切入后，周期表入口、光晕层或矩阵波纹层未就绪，或底栏仍残留独立思考强度按钮');
   await waitFor(client, (sel) => document.querySelector(sel) === null, [POPUP], 'Prism 浮层未成功关闭');
 }
 
+async function restoreUserConfigSnapshot(client, origCfg) {
+  await page(client, () => {
+    window.__orcaPrismDebug?.setCompactTestOverride?.(null);
+    window.__orcaPrismDebug?.resetCompactSnooze?.();
+    window.__orcaPrismDebug?.setConnectivityTestOverride?.(null);
+  });
+  await closeOverlays(client);
+  await page(client, (cfg) => {
+    window.__orcaPrismUpdateConfig?.(cfg, { persist: false });
+    delete window.__orcaPrismPausePersist;
+  }, origCfg);
+  await delay(180);
+
+  const actual = await page(client, () => {
+    const dbg = window.__orcaPrismDebug?.getState?.();
+    const panelInputs = {};
+    for (const el of document.querySelectorAll('#orca-prism-ctrl-panel [data-k]')) {
+      const k = el.getAttribute('data-k');
+      panelInputs[k] = el.type === 'checkbox' ? Boolean(el.checked) : el.value;
+    }
+    return {
+      config: dbg?.config || null,
+      panelInputs,
+      rootAttr: document.documentElement.getAttribute('data-orca-prism'),
+    };
+  });
+  assert.ok(actual.config, '还原后无法读取页面 Prism 配置状态');
+  for (const [key, expected] of Object.entries(origCfg)) {
+    assert.deepEqual(actual.config[key], expected, '页面配置字段未还原: ' + key);
+    if (key in actual.panelInputs) {
+      const expectedInput = typeof expected === 'boolean' ? expected : String(expected ?? '');
+      assert.equal(actual.panelInputs[key], expectedInput, '控制面板控件值未还原: ' + key);
+    }
+  }
+  assert.equal(actual.rootAttr, origCfg.enabled ? '1' : null, '总开关根属性未还原');
+}
+
 async function main() {
+  // 延迟导入 daemon.mjs，避免在 --import 捕获阶段提前绑定 fetch
+  const { CONFIG_PATH, DEFAULT_CONFIG, USER_CONFIG_PATH, readConfig } = await import('../src/daemon.mjs');
+  const testBaselineConfig = { ...DEFAULT_CONFIG, ...BASE_TEST_CONFIG };
   const phaseIdx = process.argv.indexOf('--phase');
   const phase = phaseIdx === -1 ? 'full' : process.argv[phaseIdx + 1];
   assert.ok(['backend', 'full'].includes(phase), 'phase 必须是 backend 或 full');
@@ -1358,9 +1613,13 @@ async function main() {
   if (!port) throw new Error(CDP_UNAVAILABLE);
   const targets = await listOrcaPages(port);
   assert.ok(targets.length, '没有可连入的 Orca 渲染页面');
+  const userConfigDiskBackup = snapshotDiskFile(USER_CONFIG_PATH);
+  const templateConfigDiskBackup = snapshotDiskFile(CONFIG_PATH);
+  const originalPageConfigs = new Map();
   const sessions = [];
   const errors = [];
   let observe = false;
+  let mainFailed = false;
   try {
     for (const target of targets) {
       const client = await connectCdp(target.webSocketDebuggerUrl);
@@ -1378,6 +1637,13 @@ async function main() {
         record(d.stackTrace, [d.exception?.description || d.text], d.url);
       });
       await client.send('Runtime.enable');
+      // 在任何 runOnce/点击前先抓取用户当前真实配置快照，并暂停 E2E 期间写盘
+      const captured = await page(client, () => {
+        window.__orcaPrismPausePersist = true;
+        const cfg = window.__orcaPrismDebug?.getState?.()?.config;
+        return cfg ? JSON.parse(JSON.stringify(cfg)) : null;
+      });
+      originalPageConfigs.set(client, captured || readConfig(CONFIG_PATH, USER_CONFIG_PATH));
     }
     observe = true;
     const { output, telemetry, reason } = await runOnce();
@@ -1398,26 +1664,43 @@ async function main() {
       const client = sessions[selected];
       const cachedOnly = process.argv.includes('--cached-only');
       let cloudFailure;
-      try {
-        await restoreOn(client);
-        if (cachedOnly) {
-          try {
-            await checkCurrentCloud(client, telemetry);
-          } catch (err) {
-            cloudFailure = err;
-            console.error('云端对账失败', err.message);
-          }
+      await prepareTestBaseline(client, testBaselineConfig);
+      if (cachedOnly) {
+        try {
+          await checkCurrentCloud(client, telemetry);
+        } catch (err) {
+          cloudFailure = err;
+          console.error('云端对账失败', err.message);
         }
-        await checkFull(client, snapshots[selected], { cachedOnly });
-      } finally {
-        await restoreOn(client);
       }
+      await checkFull(client, snapshots[selected], { cachedOnly });
       assert.deepEqual(errors, []);
       if (cloudFailure) throw cloudFailure;
       console.log('全量 CDP 验收通过，截图位于 tests/artifacts/。');
     }
+  } catch (err) {
+    mainFailed = true;
+    throw err;
   } finally {
-    for (const client of sessions) client.close();
+    let restoreError = null;
+    try {
+      restoreDiskFile(USER_CONFIG_PATH, userConfigDiskBackup);
+      restoreDiskFile(CONFIG_PATH, templateConfigDiskBackup);
+      for (const [client, origCfg] of originalPageConfigs.entries()) {
+        await restoreUserConfigSnapshot(client, origCfg);
+      }
+      assertDiskSnapshotEqual(USER_CONFIG_PATH, userConfigDiskBackup, 'user-config.state.json');
+      assertDiskSnapshotEqual(CONFIG_PATH, templateConfigDiskBackup, 'config.json');
+      console.log('E2E 零污染快照还原校验通过：页面配置、控件回显与磁盘状态 100% 保持原样。');
+    } catch (err) {
+      restoreError = err;
+    } finally {
+      for (const client of sessions) client.close();
+    }
+    if (restoreError) {
+      if (mainFailed) console.error('E2E 配置还原异常:', restoreError.message);
+      else throw restoreError;
+    }
   }
 }
 

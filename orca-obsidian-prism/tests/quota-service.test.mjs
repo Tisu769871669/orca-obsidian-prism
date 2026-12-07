@@ -8,12 +8,13 @@ import {
   buildTelemetryUrl,
   createQuotaService,
   formatCountdown,
+  mergeFallbackPools,
   parseTelemetryApiPayload,
   readLocalRollupUsage,
 } from '../src/quota-service.mjs';
 import { triggerManualQuotaRefresh } from '../src/daemon.mjs';
 
-const TEST_ENDPOINT = 'http://198.51.100.10:18445/api/telemetry';
+const TEST_ENDPOINT = 'http://198.51.100.10:18080/api/telemetry';
 const NOW = Date.parse('2026-12-01T16:20:00Z');
 const RESET = '2026-12-01T18:25:00Z';
 const WEEK = '2026-12-08T07:20:00Z';
@@ -172,8 +173,8 @@ test('启动只读请求仅发一次 ?live=0，无自动轮询，并发 getSnaps
   assert.doesNotMatch(daemonSrc, /\bTELEMETRY_INTERVAL\b/, 'daemon.mjs 不应残留周期远端额度刷新常量');
   assert.doesNotMatch(fs.readFileSync(files.cachePath, 'utf8'), /email|example\.invalid|TEST_SENTINEL/);
   assert.deepEqual(fs.readdirSync(path.dirname(files.cachePath)), [path.basename(files.cachePath)]);
-  assert.equal(buildTelemetryUrl('http://127.0.0.1:18445/api/telemetry', false), 'http://127.0.0.1:18445/api/telemetry?live=0');
-  assert.equal(buildTelemetryUrl('http://127.0.0.1:18445/api/telemetry', true), 'http://127.0.0.1:18445/api/telemetry?live=1');
+  assert.equal(buildTelemetryUrl('http://127.0.0.1:18080/api/telemetry', false), 'http://127.0.0.1:18080/api/telemetry?live=0');
+  assert.equal(buildTelemetryUrl('http://127.0.0.1:18080/api/telemetry', true), 'http://127.0.0.1:18080/api/telemetry?live=1');
 });
 
 test('手动刷新请求 ?live=1，并发两次调用触发 single-flight 只发出 1 次 fetch 并原子落盘', async (t) => {
@@ -377,4 +378,252 @@ test('按需同步 refreshCachedSnapshot 仅发 ?live=0 且请求序号防旧包
   assert.equal(synced.skipped, false);
   assert.equal(urls.length, 3);
   assert.equal(new URL(urls[2]).searchParams.get('live'), '0');
+});
+
+function magpieFixture() {
+  const base = fixture();
+  base.quotas.magpie_providers = [
+    {
+      id: 'hapi',
+      name: 'Hapi',
+      short_label: 'Hapi',
+      kind: 'balance',
+      available: true,
+      balance_display: '$95.74',
+      balance_value: 95.74,
+      currency: 'USD',
+      currency_symbol: '$',
+      cost_7d_actual: 3.88,
+      cost_7d_display: '$3.88',
+      cost_7d_currency: 'USD',
+      cost_7d_source: 'provider_actual',
+      cost_7d_calls: 49,
+      cost_today_actual: 2.45,
+      cost_today_display: '$2.45',
+      windows: [],
+      plan: null,
+      read_at: '2026-12-06T12:30:54+08:00',
+      last_served_at: '2026-12-06T04:30:32Z',
+      last: true,
+      read_deferred: false,
+      models: ['hapi/claude-opus-5-5', 'hapi/claude-sonnet-5-5', 'hapi/claude-fable-5-2'],
+      match_tokens: ['hapi'],
+      api_key: 'SECRET_SHOULD_BE_STRIPPED',
+    },
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      short_label: 'DS',
+      kind: 'balance',
+      available: true,
+      balance_display: '¥1514.16',
+      balance_value: 1514.16,
+      currency: 'CNY',
+      currency_symbol: '¥',
+      cost_7d_actual: 1.25,
+      cost_7d_display: '$1.25',
+      cost_7d_currency: 'USD',
+      cost_7d_source: 'magpie_usage',
+      cost_7d_calls: 18,
+      windows: [],
+      last: false,
+      models: ['deepseek/deepseek-chat', 'deepseek/deepseek-reasoner'],
+      match_tokens: ['deepseek'],
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      short_label: 'Codex',
+      kind: 'subscription',
+      available: true,
+      plan: 'plus',
+      read_deferred: false,
+      windows: [
+        { slot: 'h5', name: '5 hours', remaining_pct: 99, used_pct: 1, reset_at: RESET },
+        { slot: 'weekly', name: '7 days', remaining_pct: 82, used_pct: 18, reset_at: WEEK },
+      ],
+      models: ['codex/gpt-6.2-sol'],
+      match_tokens: ['codex'],
+    },
+    {
+      id: 'claude',
+      name: 'Claude Code',
+      short_label: 'CC Pro',
+      kind: 'subscription',
+      available: true,
+      plan: 'pro',
+      read_deferred: false,
+      windows: [
+        { slot: 'h5', name: '5 hours', remaining_pct: 87.5, used_pct: 12.5, reset_at: RESET },
+        { slot: 'weekly', name: '7 days', remaining_pct: 64, used_pct: 36, reset_at: WEEK },
+      ],
+      models: ['claude/claude-opus-5-5'],
+      match_tokens: ['claude'],
+    },
+    {
+      id: 'openrouter',
+      name: 'OpenRouter',
+      short_label: 'OR',
+      kind: 'balance',
+      available: true,
+      balance_display: '$42.50',
+      balance_value: 42.5,
+      currency: 'USD',
+      currency_symbol: '$',
+      cost_7d_actual: 6.1,
+      cost_7d_display: '$6.10',
+      cost_7d_currency: 'USD',
+      cost_7d_source: 'provider_actual',
+      cost_7d_calls: 23,
+      models: ['openrouter/qwen-3', 'openrouter/kimi-k2'],
+      match_tokens: ['openrouter'],
+    },
+  ];
+  return base;
+}
+
+test('动态解析 magpie_providers（含 Hapi/DeepSeek/Codex去重/CC Pro/未知新增提供商）并输出有序 poolOrder', () => {
+  const actual = parseTelemetryApiPayload(magpieFixture(), NOW);
+  assert.deepEqual(actual.poolOrder, [
+    'gemini',
+    'claude',
+    'codex',
+    'magpie:hapi',
+    'magpie:deepseek',
+    'magpie:claude',
+    'magpie:openrouter',
+  ]);
+  assert.equal(actual.pools['magpie:codex'], undefined, 'codex 不得生成重复的 magpie:codex 池');
+  assert.equal(actual.pools.codex.plan, 'plus');
+  assert.deepEqual(actual.pools.codex.models, ['codex/gpt-6.2-sol']);
+
+  const hapi = actual.pools['magpie:hapi'];
+  assert.equal(hapi.kind, 'balance');
+  assert.equal(hapi.magpieId, 'hapi');
+  assert.equal(hapi.label, 'Hapi');
+  assert.equal(hapi.tabLabel, 'Hapi');
+  assert.equal(hapi.provider, 'Hapi · Magpie API');
+  assert.equal(hapi.balanceDisplay, '$95.74');
+  assert.equal(hapi.balanceValue, 95.74);
+  assert.equal(hapi.cost7dActual, 3.88);
+  assert.equal(hapi.cost7dDisplay, '$3.88');
+  assert.equal(hapi.cost7dSource, 'provider_actual');
+  assert.equal(hapi.cost7dCalls, 49);
+  assert.equal(hapi.costTodayDisplay, '$2.45');
+  assert.equal(hapi.last, true);
+
+  const ds = actual.pools['magpie:deepseek'];
+  assert.equal(ds.kind, 'balance');
+  assert.equal(ds.tabLabel, 'DS');
+  assert.equal(ds.currency, 'CNY');
+  assert.equal(ds.currencySymbol, '¥');
+  assert.equal(ds.balanceDisplay, '¥1514.16');
+  assert.equal(ds.cost7dDisplay, '$1.25');
+  assert.equal(ds.cost7dCurrency, 'USD');
+
+  const ccPro = actual.pools['magpie:claude'];
+  assert.equal(ccPro.kind, 'window');
+  assert.equal(ccPro.tabLabel, 'CC Pro');
+  assert.equal(ccPro.provider, 'Claude Code · Magpie');
+  assert.equal(ccPro.h5.remainingPct, 87.5);
+  assert.equal(ccPro.weekly.remainingPct, 64);
+
+  const orPool = actual.pools['magpie:openrouter'];
+  assert.equal(orPool.kind, 'balance');
+  assert.equal(orPool.tabLabel, 'OR');
+  assert.equal(orPool.provider, 'OpenRouter · Magpie API');
+  assert.doesNotMatch(JSON.stringify(actual), /SECRET_SHOULD_BE_STRIPPED|api_key/);
+});
+
+test('旧版无 magpie_providers 字段时自动从 quotas.hapi 与 quotas.deepseek + deepseek_usage 合成动态余额池', () => {
+  const legacy = fixture();
+  legacy.quotas.hapi = {
+    available: true,
+    balance_display: '$88.12',
+    week: { actual_cost_usd: 4.56, calls: 12 },
+    today: { actual_cost_usd: 0.78 },
+    models: ['hapi/claude-opus-5-5'],
+    last: true,
+  };
+  legacy.quotas.deepseek = {
+    available: true,
+    balance_display: '¥1200.50',
+    currency: 'CNY',
+  };
+  legacy.quotas.deepseek_usage = {
+    '7d': { cost_usd: 2.34, calls: 31 },
+    today: { cost_usd: 0.45 },
+  };
+  const parsed = parseTelemetryApiPayload(legacy, NOW);
+  assert.deepEqual(parsed.poolOrder, ['gemini', 'claude', 'codex', 'magpie:hapi', 'magpie:deepseek']);
+  assert.equal(parsed.pools['magpie:hapi'].balanceValue, 88.12);
+  assert.equal(parsed.pools['magpie:hapi'].cost7dActual, 4.56);
+  assert.equal(parsed.pools['magpie:hapi'].cost7dCalls, 12);
+  assert.equal(parsed.pools['magpie:deepseek'].tabLabel, 'DS');
+  assert.equal(parsed.pools['magpie:deepseek'].balanceValue, 1200.5);
+  assert.equal(parsed.pools['magpie:deepseek'].cost7dActual, 2.34);
+  assert.equal(parsed.pools['magpie:deepseek'].cost7dDisplay, '$2.34');
+});
+
+test('动态 Magpie 池在磁盘持久化、离线启动、mergeFallbackPools 与刷新失败中完整保留不丢失', async (t) => {
+  const files = tempOptions(t);
+  let mode = 'full';
+  const service = createQuotaService({
+    ...files,
+    endpoint: TEST_ENDPOINT,
+    fetchImpl: async () => {
+      if (mode === 'fail') throw new Error('模拟断网');
+      if (mode === 'partial-degraded') {
+        const degraded = magpieFixture();
+        degraded.quotas.magpie_providers[0].available = false;
+        degraded.quotas.magpie_providers[0].balance_display = null;
+        degraded.quotas.magpie_providers[0].balance_value = null;
+        degraded.quotas.magpie_providers[0].cost_7d_actual = null;
+        degraded.quotas.magpie_providers[0].cost_7d_display = null;
+        return Response.json(degraded);
+      }
+      return Response.json(magpieFixture());
+    },
+  });
+
+  const live = await service.getSnapshot({ nowMs: NOW });
+  assert.equal(live.pools['magpie:openrouter'].balanceDisplay, '$42.50');
+
+  // 单提供商探测失败时，mergeFallbackPools 保留上次有效的余额池快照
+  mode = 'partial-degraded';
+  const partial = await service.refreshQuotaNow({ nowMs: NOW + 60_000 });
+  assert.equal(partial.ok, true);
+  assert.equal(partial.snapshot.pools['magpie:hapi'].balanceDisplay, '$95.74');
+  assert.equal(partial.snapshot.pools['magpie:hapi'].cost7dDisplay, '$3.88');
+
+  // 整体刷新失败时，retainSnapshotOnFailure 保留动态池与 poolOrder
+  mode = 'fail';
+  const failed = await service.refreshQuotaNow({ nowMs: NOW + 120_000 });
+  assert.equal(failed.ok, false);
+  assert.deepEqual(failed.snapshot.poolOrder, live.poolOrder);
+  assert.equal(failed.snapshot.pools['magpie:openrouter'].balanceDisplay, '$42.50');
+
+  // 新实例冷启动离线时，从 .quota-cache.json 完整恢复全部动态 Magpie 池
+  const coldOffline = createQuotaService({
+    ...files,
+    endpoint: TEST_ENDPOINT,
+    fetchImpl: async () => { throw new Error('冷启动离线'); },
+  });
+  const fromDisk = await coldOffline.getSnapshot({ nowMs: NOW + 180_000 });
+  assert.equal(fromDisk.source, 'disk-cache');
+  assert.deepEqual(fromDisk.poolOrder, live.poolOrder);
+  assert.equal(fromDisk.pools['magpie:hapi'].balanceDisplay, '$95.74');
+  assert.equal(fromDisk.pools['magpie:deepseek'].balanceDisplay, '¥1514.16');
+  assert.equal(fromDisk.pools['magpie:claude'].weekly.remainingPct, 64);
+  assert.equal(fromDisk.pools['magpie:openrouter'].balanceDisplay, '$42.50');
+
+  // 直接验证 mergeFallbackPools 静态保留动态池
+  const baseOnly = parseTelemetryApiPayload(fixture(), NOW);
+  const merged = mergeFallbackPools(baseOnly.pools, live.pools, NOW + 200_000, {
+    nextOrder: baseOnly.poolOrder,
+    prevOrder: live.poolOrder,
+    preserveMissingDynamic: true,
+  });
+  assert.equal(merged.pools['magpie:hapi'].balanceDisplay, '$95.74');
+  assert.ok(merged.poolOrder.includes('magpie:openrouter'));
 });

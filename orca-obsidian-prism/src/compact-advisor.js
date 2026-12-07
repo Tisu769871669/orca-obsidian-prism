@@ -30,22 +30,53 @@
   }
 
   /**
+   * 按模型与窗口容量解析默认上下文窗口上限（支持 Claude 200k / 1M、Codex、Gemini、DeepSeek）
+   */
+  function resolveDefaultContextWindow({ modelRaw = '', modelName = '', agent = '', maxTokens = 0 } = {}) {
+    const explicit = Number(maxTokens);
+    if (Number.isFinite(explicit) && explicit >= 10_000) return Math.round(explicit);
+    const model = String(modelRaw || modelName || '').trim().toLowerCase();
+    const ag = String(agent || '').trim().toLowerCase();
+
+    if (/\[1m\]|\b1m\b/.test(model)) return 1_000_000;
+    if (/\b(?:deepseek)\b/.test(model)) return 128_000;
+    if (/\b(?:codex|gpt|o1|o3|o4)\b/.test(model) || (!ag.includes('antigravity') && (ag.includes('codex') || ag.includes('openai')))) {
+      return /\bgpt-5\b/.test(model) ? 400_000 : 475_000;
+    }
+    if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(model) || (ag.includes('claude') && !ag.includes('antigravity'))) {
+      // 官方 Claude Code Opus 5.5 默认 1M 窗口；AGY 与 Sonnet/Haiku/Fable 默认 200k
+      if (!ag.includes('antigravity') && ag !== 'agy' && /\bopus\b/.test(model)) {
+        return 1_000_000;
+      }
+      return 200_000;
+    }
+    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(model) || ag.includes('antigravity') || ag === 'agy') {
+      return 1_000_000;
+    }
+    return 200_000;
+  }
+
+  /**
    * 按模型与窗口容量解析自动压缩红线与两级提醒阈值
    * - Gemini (1M 窗口)：自动线 512k | 温和 320k | 强烈 440k
    * - Codex / GPT (475k~500k)：自动线 425k | 温和 240k | 强烈 340k
    * - Claude (200k 窗口)：自动线 160k | 温和 110k | 强烈 140k
-   * - 其他/未知窗口：按 contextLimit 比例 80% / 50% / 68%
+   * - Claude (1M 窗口)：按 80% / 50% / 68% -> 自动线 800k | 温和 500k | 强烈 680k
    */
   function resolveCompactThresholds({ modelRaw = '', modelName = '', agent = '', maxTokens = 0 } = {}) {
     const model = String(modelRaw || modelName || '').trim().toLowerCase();
     const ag = String(agent || '').trim().toLowerCase();
-    const limit = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Number(maxTokens) : 0;
+    let limit = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Number(maxTokens) : 0;
+    if (limit === 0 && /\[1m\]|\b1m\b/.test(model)) limit = 1_000_000;
 
-    const isClaudeModel = /\b(?:claude|opus|sonnet|haiku)\b/.test(model);
+    const isClaudeModel = /\b(?:claude|opus|sonnet|haiku|fable)\b/.test(model);
     const isCodexModel = /\b(?:codex|gpt|o1|o3|o4)\b/.test(model);
     const isGeminiModel = /\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(model);
 
     if (isClaudeModel || (!isCodexModel && !isGeminiModel && ag.includes('claude'))) {
+      if (limit === 0 && !ag.includes('antigravity') && ag !== 'agy' && /\bopus\b/.test(model)) {
+        limit = 1_000_000;
+      }
       if (limit >= 600_000) {
         const autoLine = Math.round(limit * 0.8);
         return {
@@ -279,6 +310,7 @@
     SNOOZE_STEP_TOKENS,
     HOT_CACHE_THRESHOLD,
     formatCompactTokens,
+    resolveDefaultContextWindow,
     resolveCompactThresholds,
     createSnoozeStore,
     evaluateCompactAdvice,

@@ -1,0 +1,27 @@
+# 本地运行时状态、用户持久化配置与日志（严禁入库）
+*.state.json
+*.cache.json
+*.log
+*.pid
+*.tmp
+*.temp
+.daemon.pid
+.patched-shortcuts.json
+.quota-cache.json
+local.config.json
+
+# 临时目录、实机验收截图与产物
+tmp/
+screenshots/
+tests/artifacts/
+artifacts/
+
+# 凭据与敏感信息
+.env
+.env.*
+*.key
+*.pem
+*secret*
+*credential*
+*cookie*
+*token*

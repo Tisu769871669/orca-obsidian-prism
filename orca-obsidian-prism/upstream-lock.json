@@ -19,21 +19,21 @@
     {
       "upstreamPath": "NOTICE",
       "localPath": "NOTICE",
-      "sha256": "201bcd79f2215c8e9b128a8e36e22cceb4f3f6f3a259e4692ee7f4370afea559",
-      "bytes": 6321,
+      "sha256": "f6b3105225888df573864fd9c4704a59bebfe268669da85f3d677e3ddc9374bc",
+      "bytes": 7249,
       "alternateCheckout": {
-        "sha256": "28fcda5481b8d4bb241e4a825645bc2597aeae129a584fc6ea644b4f44dbaea7",
-        "bytes": 6419
+        "sha256": "0f299770f59059827a1f9b7394a3f40762d3d64ea90414f9903c8dc643f8d8ed",
+        "bytes": 7145
       }
     },
     {
       "upstreamPath": "THIRD_PARTY_NOTICES.md",
       "localPath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "b063cad5c8424d1df92a95129e7da3dc70518b8a29e35fd7fdadf94e559c7cc0",
-      "bytes": 10860,
+      "sha256": "ac395b12d7aab6a17a839e5d36b0818375b30135b3b1ed4d4484d71b4e9b114f",
+      "bytes": 11126,
       "alternateCheckout": {
-        "sha256": "826e0e28e61e25ea764340fc00439366360f6a0388403c8262917757e0bd349c",
-        "bytes": 11004
+        "sha256": "1e36a7f3dc19ea3c6318a79d7aa0c9cd3367ed5f4afabec8e29ccf8d175fd52d",
+        "bytes": 10982
       }
     },
     {

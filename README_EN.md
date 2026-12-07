@@ -38,21 +38,23 @@ This repository ships two companion packages that can be used together or indepe
 
 ### 1. Optical Surfaces & Live Control Panel
 - **6 Optical Surfaces × 4 Accent Tones**: Automatically follows the active Orca theme or overrides it with any of the 6 Obsidian Prism optical surfaces, accent tones, 3 corner curvature presets, and 4 ambient glow levels.
-- **Titlebar Control Popover**: Live toggles persisted to [`orca-obsidian-prism/config.json`](./orca-obsidian-prism/config.json), including a master switch that immediately tears down all injected DOM and styles cleanly.
+- **Titlebar Control Popover & Clean Config Separation (`v2.6.1+`)**: Live toggles persist to a git-ignored `orca-obsidian-prism/user-config.state.json`, keeping the factory [`orca-obsidian-prism/config.json`](./orca-obsidian-prism/config.json) template untouched; toggling the master switch off immediately tears down all injected DOM and styles cleanly.
 
 ### 2. Verbatim Upstream Physics, Optics & WebGL2 Engines (`vendor/`)
 - **2D & 3D Periodic Model Picker**: 2D flat periodic table and 3D WebGL2 PBR mechanical keyboard selector with OLED sub-display and switch audio feedback.
-- **Starfield Reasoning Effort Slider & WebGL2 Crystal Bar**: 22-particle physics effort rail and Voronoi-faceted refracting crystal bar.
+- **Starfield Reasoning Effort Slider & WebGL2 Crystal Bar (`v2.7.1` Capsule Support)**: 22-particle physics effort rail and Voronoi-faceted refracting crystal bar, adapted for Orca's newer model dropdown capsule effort slider while preserving native Ultracode and quick-action toggles.
 - **Conversation Optics & Stream Choreography**: GPU Canvas prism rim lighting around the composer, horizon breathing aura, character matrix ripples, smooth stream text reveal, and FastDOM smooth caret.
 - **Pixel Mascots & Habitat Lighting**: Four-species pixel mascot stage (crab, whale, cat, dragon) with dynamic habitat props docked to the composer, workspace footer, or bottom-right corner.
-- **Physical Liquid Vial & Telemetry Strip**: WebGL2/Canvas shallow-water vial displaying context utilization, per-session KV cache hit rate, live TPS / TTFT, and Compact advisor alerts.
+- **Physical Liquid Vial & Telemetry Strip**: WebGL2/Canvas shallow-water vial displaying context utilization, per-session KV cache hit rate, precision TPS / TTFT, and Compact advisor alerts.
 
-### 3. Orca-Specific Adaptation & Security Boundaries
-- **Session-Isolated KV Cache Telemetry**: Read-only incremental scanner for local Antigravity / Codex / Claude JSONL transcripts (never touches or locks Orca's SQLite database), paired with real-time protocol events and strict anti-crosstalk guards.
+### 3. Orca-Specific Adaptation, Multi-Pool Routing & Security Boundaries (`v2.5.7` → `v2.7.1`)
+- **Plan A Precision Stream Telemetry & Session-Isolated KV Cache**: Tracks accurate Time-to-First-Token (TTFT) and throughput (TPS) isolated per `conversationKey` scope across session and model switches; read-only incremental scanner for local Antigravity / Codex / Claude (including Orca-managed `claude-profiles`) JSONL transcripts with `cacheRead` / `cacheCreation` breakdown (never touches or locks Orca's SQLite database), ensuring fresh 0-turn sessions never inherit stale averages.
+- **Zero-Crosstalk Multi-Provider Pool Routing (`v2.6.0` / `v2.7.0`)**: Deterministic routing across Gemini (AGY), Claude (AGY shared pool), Codex, official **Claude Code Pro (`cc-pro`)**, and optional **Magpie multi-provider quota pools** (both window-based and balance/7-day cost pools).
+- **Optional Read-Only CC Pro Quota (Strict Fail-Closed)**: Discovers local Orca-managed `claude-profiles` credentials and queries only when an explicit proxy (`ccProProxyUrl` / `ORCA_PRISM_CC_PRO_PROXY` / profile `settings.json`) is configured via `http(s)` CONNECT or `socks5h://`, never falling back to direct unproxied calls and never exposing `ccProProxyUrl` to the renderer process.
 - **Strict Non-Invasive Guarantees**:
   - **Never modifies** any Orca binary or `app.asar` archive;
-  - **Never reads, stores, or transmits** API keys, cookies, tokens, or account credentials;
-  - Runs in **local-only mode by default** with zero hardcoded private servers or outbound telemetry calls;
+  - **Never stores, logs, injects into the renderer, or transmits** API keys, cookies, tokens, or proxy credentials to any third party (optional local CC Pro quota checks read the local Claude OAuth token in memory solely to query the official `api.anthropic.com/api/oauth/usage` endpoint when an explicit proxy is configured; logs and error summaries are automatically redacted);
+  - Runs in **local-only mode by default** with zero hardcoded private servers or unconfigured outbound calls;
   - Installation only appends `--remote-debugging-port=0` to local Orca shortcuts while backing up original arguments for 100% lossless restoration on uninstall.
 
 ---
@@ -104,17 +106,18 @@ Copy [`obsidian-prism-themes/`](./obsidian-prism-themes) into your Orca plugins 
 
 ---
 
-## Optional: Self-Hosted Remote Telemetry Configuration
+## Optional: Self-Hosted Remote Telemetry & Explicit CC Pro Proxy Configuration
 
-By default, the open-source release operates in **local-only mode** and makes zero requests to private endpoints.
+By default, the open-source release operates in **local-only mode** and makes zero requests to private endpoints. Official **Claude Code Pro (`cc-pro`)** quota checks are also strictly **fail-closed** and never connect directly without an explicit proxy.
 
-If you run your own compatible telemetry / health-check server, copy [`orca-obsidian-prism/local.config.example.json`](./orca-obsidian-prism/local.config.example.json) to `orca-obsidian-prism/local.config.json` (git-ignored) or set environment variables:
+If you run your own compatible telemetry / health-check server (optionally serving `quotas.magpie_providers` or `quotas.cc_pro`), or want an explicit proxy for local CC Pro OAuth quota checks, copy [`orca-obsidian-prism/local.config.example.json`](./orca-obsidian-prism/local.config.example.json) to `orca-obsidian-prism/local.config.json` (git-ignored along with `user-config.state.json`) or set environment variables:
 
 | Field (`local.config.json`) | Environment Variable | Description | Default |
 | :--- | :--- | :--- | :--- |
-| `telemetryEndpoint` | `ORCA_PRISM_TELEMETRY_URL` | Optional remote quota/session telemetry API (`?live=0` / `?live=1`) | `""` (disabled) |
+| `telemetryEndpoint` | `ORCA_PRISM_TELEMETRY_URL` | Optional remote quota/session telemetry API (`?live=0` / `?live=1`, with optional Magpie pools) | `""` (disabled) |
 | `cloudHealthUrl` | `ORCA_PRISM_CLOUD_HEALTH_URL` | Optional remote health endpoint (e.g. `/health`) | `""` (disabled) |
 | `cloudLabel` | `ORCA_PRISM_CLOUD_LABEL` | Display label for the remote leg in connectivity tooltips | `"云端遥测"` |
+| `ccProProxyUrl` | `ORCA_PRISM_CC_PRO_PROXY` | Optional explicit proxy for CC Pro OAuth quota checks (`http://`, `https://`, `socks5h://`; also honored in `user-config.state.json` or managed `settings.json`, stripped from renderer config) | `""` (direct disabled) |
 | `cloudHostAliases` | `ORCA_PRISM_CLOUD_HOSTS` | Array or comma-separated aliases normalized to the primary cloud host | `[]` |
 | `localHostAliases` | `ORCA_PRISM_LOCAL_HOSTS` | Array or comma-separated aliases normalized to the local host | `[]` |
 
@@ -122,7 +125,7 @@ If you run your own compatible telemetry / health-check server, copy [`orca-obsi
 
 ## Testing & Upstream Synchronization
 
-The project includes 8 zero-dependency unit test suites covering quota parsing, single-flight de-duplication, local-config fallbacks, session-level KV matching, stream telemetry, shortcut round-trips, compact advice, and upstream `vendor/` API contracts:
+The project includes 12 zero-dependency unit test suites covering quota parsing, CC Pro explicit proxy & static leak checks, multi-pool routing, telemetry view-model isolation, capsule effort slider bridging, single-flight de-duplication, local-config fallbacks, session-level KV matching & Plan A audits, stream telemetry, shortcut round-trips, compact advice, and upstream `vendor/` API contracts:
 
 ```bash
 cd orca-obsidian-prism

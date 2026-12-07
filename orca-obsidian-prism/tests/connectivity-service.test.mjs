@@ -10,7 +10,7 @@ import {
 } from '../src/connectivity-service.mjs';
 import { triggerConnectivityCheck } from '../src/daemon.mjs';
 
-const TEST_CLOUD_HEALTH_URL = 'http://198.51.100.10:18445/health';
+const TEST_CLOUD_HEALTH_URL = 'http://198.51.100.10:18080/health';
 
 test('四态判定：全绿低延迟为已连接，高延迟与单侧异常为波动中', () => {
   const online = evaluateConnectivity({

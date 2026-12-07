@@ -184,3 +184,24 @@ test('草稿保护逻辑：空输入框安全填入 /compact，已有草稿仅�
     toast: '已复制 /compact',
   });
 });
+
+test('Claude 200k / 1M (Opus 5.5 / Fable 5.2 / [1m]) 窗口阈值与默认上下文容量解析精确', () => {
+  const { resolveDefaultContextWindow } = globalThis.__orcaPrismCompactAdvisor;
+  assert.equal(resolveDefaultContextWindow({ modelRaw: 'Opus 5.5', agent: 'claude' }), 1_000_000);
+  assert.equal(resolveDefaultContextWindow({ modelRaw: 'Claude Opus 5.5', agent: 'antigravity' }), 200_000);
+  assert.equal(resolveDefaultContextWindow({ modelRaw: 'Sonnet 5.5', agent: 'claude' }), 200_000);
+  assert.equal(resolveDefaultContextWindow({ modelRaw: 'Fable 5.2', agent: 'claude' }), 200_000);
+  assert.equal(resolveDefaultContextWindow({ modelRaw: 'claude-sonnet-5-5[1m]', agent: 'claude' }), 1_000_000);
+
+  const opus1m = resolveCompactThresholds({ modelRaw: 'Opus 5.5', agent: 'claude' });
+  assert.deepEqual(
+    { family: opus1m.family, autoLine: opus1m.autoLine, warnAt: opus1m.warnAt, urgentAt: opus1m.urgentAt, label: opus1m.label },
+    { family: 'claude', autoLine: 800_000, warnAt: 500_000, urgentAt: 680_000, label: '~800k' }
+  );
+
+  const fable200k = resolveCompactThresholds({ modelRaw: 'Fable 5.2', agent: 'claude' });
+  assert.deepEqual(
+    { family: fable200k.family, autoLine: fable200k.autoLine, warnAt: fable200k.warnAt, urgentAt: fable200k.urgentAt, label: fable200k.label },
+    { family: 'claude', autoLine: 160_000, warnAt: 110_000, urgentAt: 140_000, label: '~160k' }
+  );
+});

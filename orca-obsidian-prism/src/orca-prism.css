@@ -691,19 +691,39 @@ html[data-orca-prism="1"] [data-ag-pp-trigger="1"] .ag-pp-mini-keycap {
   color: var(--op-fg-primary);
 }
 
-/* 原生模型下拉菜单底部「推理强度」区：整行通栏替换，隐藏原生重复标题与单选按钮（关闭开关瞬间无痕还原） */
+/* 原生模型下拉菜单底部「推理强度」区：精准替换原生标签与胶囊滑块/单选组，保留 Ultracode / 快速等独立开关可见可点（关闭开关瞬间无痕还原） */
+html[data-orca-prism="1"] [data-orca-prism-native-viewport="1"] {
+  height: auto !important;
+  overflow: visible !important;
+}
 html[data-orca-prism="1"] [data-orca-prism-native-effort-host="1"] {
-  display: block !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 5px !important;
   width: 100% !important;
   padding: 2px 0 0 !important;
   box-sizing: border-box !important;
 }
-html[data-orca-prism="1"] [data-orca-prism-native-effort-host="1"] > :not([data-orca-prism-effort-slot="1"]) {
+html[data-orca-prism="1"] [data-orca-prism-native-effort-control="1"],
+html[data-orca-prism="1"] [data-orca-prism-native-effort-empty-row="1"] {
   display: none !important;
+}
+html[data-orca-prism="1"] [data-orca-prism-native-effort-row="1"] {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  width: 100% !important;
+  min-height: 24px !important;
+  padding: 2px 4px 1px !important;
+  box-sizing: border-box !important;
 }
 
 .op-native-effort-slot {
   width: 100%;
+  align-self: stretch;
   box-sizing: border-box;
   padding: 8px 10px 9px;
   margin: 0;
@@ -714,6 +734,14 @@ html[data-orca-prism="1"] [data-orca-prism-native-effort-host="1"] > :not([data-
   flex-direction: column;
   gap: 7px;
   user-select: none;
+}
+.op-native-effort-slot[data-ultracode="1"] .op-effort-slider-host {
+  opacity: 0.56;
+  transition: opacity 160ms ease;
+}
+html[data-orca-prism="1"][data-ag-cs-theme="light"] .op-crystal-track {
+  background: rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.14), inset 0 0 0 1px rgba(15, 23, 42, 0.08);
 }
 .op-native-effort-head {
   font-size: 11px;
@@ -949,6 +977,98 @@ html[data-orca-prism="1"] [data-composer-control="model"] {
   line-height: 1;
 }
 
+/* 配额胶囊渠道标签（Gemini / Claude / Codex / CC Pro）：家族色低饱和底 + 同色文字；CC Pro 官方订阅描边加实，
+ * 与 AGY Claude 柔和底色一眼区分；中窄卡片（data-pool-tag="hide"）自动收起，绝不挤压模型按钮 */
+.op-tele-pool-tag {
+  --op-pool-hue: 102, 157, 246;
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  color: rgb(var(--op-pool-hue));
+  background: rgba(var(--op-pool-hue), 0.13);
+  box-shadow: inset 0 0 0 1px rgba(var(--op-pool-hue), 0.2);
+}
+.op-tele-pool-tag[data-family="claude"] { --op-pool-hue: 230, 140, 110; }
+.op-tele-pool-tag[data-family="codex"] { --op-pool-hue: 52, 211, 153; }
+.op-tele-pool-tag[data-family="api"] { --op-pool-hue: 56, 189, 248; }
+.op-tele-pool-tag[data-family="other"] { --op-pool-hue: 165, 138, 248; }
+.op-tele-pool-tag[data-channel="official"] {
+  background: rgba(var(--op-pool-hue), 0.2);
+  box-shadow: inset 0 0 0 1px rgba(var(--op-pool-hue), 0.52);
+}
+.op-telemetry-strip[data-host-theme="light"] .op-tele-pool-tag { --op-pool-hue: 37, 99, 235; }
+.op-telemetry-strip[data-host-theme="light"] .op-tele-pool-tag[data-family="claude"] { --op-pool-hue: 194, 89, 52; }
+.op-telemetry-strip[data-host-theme="light"] .op-tele-pool-tag[data-family="codex"] { --op-pool-hue: 4, 120, 87; }
+.op-telemetry-strip[data-host-theme="light"] .op-tele-pool-tag[data-family="api"] { --op-pool-hue: 3, 105, 161; }
+.op-telemetry-strip[data-host-theme="light"] .op-tele-pool-tag[data-family="other"] { --op-pool-hue: 109, 40, 217; }
+.op-telemetry-strip[data-pool-tag="hide"] .op-tele-pool-tag {
+  display: none;
+}
+.op-tele-quota-val {
+  font-variant-numeric: tabular-nums;
+}
+/* 配额分态：加载中 / 待读取 / 未接入 / 不可用 统一降为柔和次级色，加载中呼吸提示；仅紧张（<25%）着红色 */
+.op-tele-quota[data-state="loading"] .op-tele-quota-val,
+.op-tele-quota[data-state="deferred"] .op-tele-quota-val,
+.op-tele-quota[data-state="unconfigured"] .op-tele-quota-val,
+.op-tele-quota[data-state="unavailable"] .op-tele-quota-val {
+  color: var(--op-tele-fg-muted);
+  font-weight: 500;
+}
+.op-tele-quota[data-state="loading"] .op-tele-quota-val {
+  animation: op-tele-breathe 1.6s ease-in-out infinite;
+}
+.op-tele-quota[data-tone="danger"] .op-tele-quota-val {
+  color: #f87171;
+}
+.op-telemetry-strip[data-host-theme="light"] .op-tele-quota[data-tone="danger"] .op-tele-quota-val {
+  color: #dc2626;
+}
+/* 速率 / 缓存分态短语（待机 / 生成中 / 待首轮 / 统计中 / 同步中 / 未收录 / 待同步） */
+.op-tele-state {
+  color: var(--op-tele-fg-muted);
+  font-weight: 500;
+}
+.op-tele-chip[data-state="pending"] .op-tele-state,
+.op-tele-chip[data-state="waiting"] .op-tele-state {
+  animation: op-tele-breathe 1.6s ease-in-out infinite;
+}
+.op-tele-live-dot {
+  width: 5px;
+  height: 5px;
+  margin-right: 1px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--op-accent, #669df6);
+  box-shadow: 0 0 6px var(--op-accent, #669df6);
+  animation: op-tele-live-pulse 1.4s ease-in-out infinite;
+}
+@keyframes op-tele-breathe {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.48; }
+}
+@keyframes op-tele-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.78); }
+}
+/* 上下文环无统计：虚线空环 + 「—」，与 0% 真实空窗口明确区分 */
+.op-ctx-trigger[data-ctx-state="empty"] .op-ring-track {
+  stroke-dasharray: 2.2 2.1;
+}
+.op-ctx-trigger[data-ctx-state="empty"] .op-ring-arc {
+  opacity: 0;
+}
+.op-ctx-trigger[data-ctx-state="empty"] .op-ctx-pct {
+  color: var(--op-tele-fg-muted);
+  font-weight: 500;
+}
+
 /* Compact 压缩顾问两级警示色：直接作用于 16px 环形弧与百分比数字，零撑宽底栏 */
 .op-ctx-trigger[data-warn="warn"] {
   color: #fbbf24;
@@ -1051,6 +1171,105 @@ html[data-ag-cs-theme="light"] .op-telemetry-strip:not([data-host-theme="dark"])
   color: var(--op-fg-secondary);
 }
 
+/* 迷你小卡标题行状态徽章（已匹配 / 实时 / 本会话 / 同步中 / 待首轮 / 未收录 …）与底部引导注记 */
+.op-mini-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.op-mini-badge {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 17px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--op-fg-secondary);
+  background: rgba(148, 163, 184, 0.13);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+.op-mini-badge[data-show="1"] {
+  display: inline-flex;
+}
+.op-mini-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+.op-mini-badge[data-tone="ok"] {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+.op-mini-badge[data-tone="live"] {
+  color: var(--op-accent);
+  background: var(--op-accent-soft);
+  border-color: var(--op-accent-border);
+}
+.op-mini-badge[data-tone="live"]::before {
+  animation: op-tele-live-pulse 1.4s ease-in-out infinite;
+}
+.op-mini-badge[data-tone="pending"] {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+.op-mini-badge[data-tone="pending"]::before {
+  animation: op-tele-breathe 1.3s ease-in-out infinite;
+}
+html[data-ag-cs-theme="light"] .op-mini-badge {
+  color: #475569;
+  background: rgba(100, 116, 139, 0.09);
+  border-color: rgba(100, 116, 139, 0.26);
+}
+html[data-ag-cs-theme="light"] .op-mini-badge[data-tone="ok"] {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(5, 150, 105, 0.32);
+}
+html[data-ag-cs-theme="light"] .op-mini-badge[data-tone="live"] {
+  color: var(--op-accent);
+}
+html[data-ag-cs-theme="light"] .op-mini-badge[data-tone="pending"] {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(217, 119, 6, 0.34);
+}
+.op-mini-v {
+  min-width: 0;
+}
+.op-mini-v[data-empty="1"] {
+  color: var(--op-fg-muted);
+  font-weight: 500;
+}
+.op-mini-note {
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--op-surface-border-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--op-fg-muted);
+  white-space: normal;
+}
+.op-mini-note[data-show="1"] {
+  display: flex;
+}
+.op-mini-note-line {
+  display: block;
+}
+
 /* 窄窗口自适应防溢出：中窗隐藏 tok/s，窄窗仅留 周XX% · ◯ XX% */
 .op-telemetry-strip[data-density="medium"] .op-tele-speed,
 .op-telemetry-strip[data-density="medium"] .op-tele-sep-speed {
@@ -1066,7 +1285,7 @@ html[data-ag-cs-theme="light"] .op-telemetry-strip:not([data-host-theme="dark"])
 #orca-prism-vial-popover {
   position: fixed;
   z-index: 9996;
-  width: 504px;
+  width: 520px;
   max-width: calc(100vw - 24px);
   border-radius: 16px;
   padding: 16px 18px;
@@ -1263,10 +1482,72 @@ html[data-ag-cs-theme="light"] .op-vial-conn-chip[data-state="offline"] .op-vial
   line-height: 1.25;
 }
 .op-vial-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 11.5px;
   color: var(--op-fg-muted);
   font-variant-numeric: tabular-nums;
   margin-top: -4px;
+  min-width: 0;
+}
+.op-vial-sub-range {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 上下文窗口刻度胶囊（实测：实线；按模型推断 Claude 200k / 1M：虚线 + 「预估」） */
+.op-vial-scale-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--op-fg-secondary);
+  background: var(--op-surface-card);
+  border: 1px solid var(--op-surface-border);
+}
+.op-vial-scale-chip[data-known="0"] {
+  border-style: dashed;
+  color: var(--op-fg-muted);
+}
+.op-vial-scale-chip[data-show="0"] {
+  display: none;
+}
+.op-vial-ctx-track {
+  position: relative;
+}
+/* 自动压缩阈值刻线：细竖线 + 玻璃底色光晕，与渐变填充条清晰分离 */
+.op-vial-ctx-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--op-fg-primary);
+  opacity: 0.62;
+  box-shadow: 0 0 0 1px var(--op-surface-glass);
+  display: none;
+  pointer-events: none;
+}
+.op-vial-ctx-tick[data-show="1"] {
+  display: block;
+}
+#orca-prism-vial-popover[data-ctx-state="empty"] .op-vial-big {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--op-fg-secondary);
+}
+#orca-prism-vial-popover[data-ctx-state="empty"] .op-vial-left-pct {
+  color: var(--op-fg-muted);
 }
 .op-vial-bar-track {
   width: 100%;
@@ -1282,7 +1563,9 @@ html[data-ag-cs-theme="light"] .op-vial-conn-chip[data-state="offline"] .op-vial
   background: linear-gradient(90deg, #4c8df6, #9b72cb 58%, #f2b84b);
   transition: width 260ms var(--op-ease-out);
 }
-#orca-prism-vial-popover[data-pool="claude"] .op-vial-qfill {
+#orca-prism-vial-popover[data-pool="claude"] .op-vial-qfill,
+#orca-prism-vial-popover[data-pool="cc-pro"] .op-vial-qfill,
+#orca-prism-vial-popover[data-pool="magpie:claude"] .op-vial-qfill {
   background: linear-gradient(90deg, #c25934, #d97757 58%, #f6bd60);
 }
 #orca-prism-vial-popover[data-pool="codex"] .op-vial-qfill {
@@ -1290,6 +1573,27 @@ html[data-ag-cs-theme="light"] .op-vial-conn-chip[data-state="offline"] .op-vial
 }
 #orca-prism-vial-popover[data-pool="gemini"] .op-vial-qfill {
   background: linear-gradient(90deg, #2563eb, #669df6 58%, #38bdf8);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="ok"] {
+  background: linear-gradient(90deg, #059669, #10a37f 58%, #34d399);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="warn"] {
+  background: linear-gradient(90deg, #d97706, #f59e0b 58%, #fbbf24);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="danger"] {
+  background: linear-gradient(90deg, #dc2626, #ef4444 58%, #f87171);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="ratio"] {
+  background: linear-gradient(90deg, #6366f1, #38bdf8);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="cross"] {
+  background: rgba(100, 116, 139, 0.34);
+}
+html[data-ag-cs-theme="dark"] #orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="cross"] {
+  background: rgba(148, 163, 184, 0.28);
+}
+#orca-prism-vial-popover[data-pool-mode="balance"] .op-vial-qfill[data-bar-style="muted"] {
+  background: transparent;
 }
 
 .op-vial-meta-line {
@@ -1456,17 +1760,24 @@ html[data-ag-cs-theme="light"] .op-compact-card[data-tone="urgent"] {
 }
 .op-vial-quota-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 .op-vial-quota-left {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 700;
   color: var(--op-fg-primary);
+}
+.op-vial-pool-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .op-vial-status-tag {
   font-size: 10px;
@@ -1490,6 +1801,119 @@ html[data-ag-cs-theme="dark"] .op-vial-status-tag[data-tone="warn"] { color: #fc
   border-color: rgba(234, 67, 53, 0.36);
 }
 html[data-ag-cs-theme="dark"] .op-vial-status-tag[data-tone="danger"] { color: #fca5a5; }
+/* 渠道副标题徽章：共享额度（AGY）/ 官方订阅（CC Pro）/ ChatGPT 订阅 / API 余额 / Magpie 订阅 */
+.op-vial-pool-channel {
+  --op-pool-hue: 102, 157, 246;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  color: rgb(var(--op-pool-hue));
+  background: rgba(var(--op-pool-hue), 0.12);
+  border: 1px solid rgba(var(--op-pool-hue), 0.3);
+}
+.op-vial-pool-channel[data-family="claude"] { --op-pool-hue: 230, 140, 110; }
+.op-vial-pool-channel[data-family="codex"] { --op-pool-hue: 52, 211, 153; }
+.op-vial-pool-channel[data-family="api"] { --op-pool-hue: 56, 189, 248; }
+.op-vial-pool-channel[data-family="other"] { --op-pool-hue: 165, 138, 248; }
+.op-vial-pool-channel[data-channel="official"] {
+  background: rgba(var(--op-pool-hue), 0.2);
+  border-color: rgba(var(--op-pool-hue), 0.58);
+  box-shadow: 0 0 8px rgba(var(--op-pool-hue), 0.18);
+}
+html[data-ag-cs-theme="light"] .op-vial-pool-channel { --op-pool-hue: 37, 99, 235; }
+html[data-ag-cs-theme="light"] .op-vial-pool-channel[data-family="claude"] { --op-pool-hue: 194, 89, 52; }
+html[data-ag-cs-theme="light"] .op-vial-pool-channel[data-family="codex"] { --op-pool-hue: 4, 120, 87; }
+html[data-ag-cs-theme="light"] .op-vial-pool-channel[data-family="api"] { --op-pool-hue: 3, 105, 161; }
+html[data-ag-cs-theme="light"] .op-vial-pool-channel[data-family="other"] { --op-pool-hue: 109, 40, 217; }
+html[data-ag-cs-theme="light"] .op-vial-pool-channel[data-channel="official"] {
+  box-shadow: none;
+}
+.op-vial-pool-channel[data-show="0"] {
+  display: none;
+}
+/* 路由提示条：查看其他池时提示当前会话计费池（可点切回）；Claude Code 未获取 CC Pro 时如实告警 */
+.op-vial-route-note {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--op-fg-secondary);
+  background: var(--op-surface-card);
+  border: 1px solid var(--op-surface-border-subtle);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.op-vial-route-note[data-show="1"] {
+  display: flex;
+}
+.op-vial-route-note::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--op-accent);
+}
+.op-vial-route-note[data-action="follow"] {
+  cursor: pointer;
+}
+.op-vial-route-note[data-action="follow"]:hover {
+  color: var(--op-fg-primary);
+  background: var(--op-accent-soft);
+  border-color: var(--op-accent-border);
+}
+.op-vial-route-note[data-action="follow"]:focus-visible {
+  outline: 1.5px solid var(--op-accent);
+  outline-offset: 1px;
+}
+.op-vial-route-note[data-tone="warn"] {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+.op-vial-route-note[data-tone="warn"]::before {
+  background: #fbbf24;
+}
+html[data-ag-cs-theme="light"] .op-vial-route-note[data-tone="warn"] {
+  color: #b45309;
+  background: rgba(254, 243, 199, 0.7);
+  border-color: rgba(217, 119, 6, 0.3);
+}
+html[data-ag-cs-theme="light"] .op-vial-route-note[data-tone="warn"]::before {
+  background: #d97706;
+}
+/* 选中池空态 / 未配置提示（虚线描边，加载与待读取态使用强调色） */
+.op-vial-pool-empty {
+  display: none;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--op-fg-muted);
+  border: 1px dashed var(--op-surface-border);
+}
+.op-vial-pool-empty[data-show="1"] {
+  display: block;
+}
+.op-vial-pool-empty[data-tone="pending"] {
+  color: var(--op-fg-secondary);
+  background: var(--op-accent-soft);
+  border-color: var(--op-accent-border);
+}
+#orca-prism-vial-popover[data-pool-empty="1"] .op-vial-qrow {
+  opacity: 0.52;
+}
+
 .op-vial-stale-tag {
   font-size: 10px;
   padding: 1px 6px;
@@ -1501,50 +1925,176 @@ html[data-ag-cs-theme="dark"] .op-vial-status-tag[data-tone="danger"] { color: #
 }
 .op-vial-stale-tag[data-show="1"] { display: inline-flex; }
 
+/* 6 渠道分段控件（Gemini / Claude / Codex / DS / Hapi / CC Pro）：等宽栅格不换行、家族色圆点、
+ * 选中态浮起卡片、当前会话所用池底部亮线；官方订阅（CC Pro）以空心环点与 AGY Claude 实心点区分 */
 .op-vial-tabs {
-  display: inline-flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--op-surface-card);
-  border: 1px solid var(--op-surface-border);
+  border: 1px solid var(--op-surface-border-subtle);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+html[data-ag-cs-theme="light"] .op-vial-tabs {
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+.op-vial-tabs::-webkit-scrollbar {
+  display: none;
 }
 .op-vial-tab {
-  border: none;
+  --op-tab-hue: 102, 157, 246;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--op-fg-muted);
+  font-family: inherit;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 999px;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 160ms var(--op-ease-out),
+    color 140ms ease,
+    border-color 160ms ease,
+    box-shadow 180ms var(--op-ease-out),
+    transform 120ms ease;
 }
-.op-vial-tab:hover { color: var(--op-fg-primary); }
-.op-vial-tab[data-active="1"] {
-  background: var(--op-accent-soft);
+.op-vial-tab[data-family="claude"] { --op-tab-hue: 230, 140, 110; }
+.op-vial-tab[data-family="codex"] { --op-tab-hue: 52, 211, 153; }
+.op-vial-tab[data-family="api"] { --op-tab-hue: 56, 189, 248; }
+.op-vial-tab[data-family="other"] { --op-tab-hue: 165, 138, 248; }
+html[data-ag-cs-theme="light"] .op-vial-tab { --op-tab-hue: 37, 99, 235; }
+html[data-ag-cs-theme="light"] .op-vial-tab[data-family="claude"] { --op-tab-hue: 194, 89, 52; }
+html[data-ag-cs-theme="light"] .op-vial-tab[data-family="codex"] { --op-tab-hue: 4, 120, 87; }
+html[data-ag-cs-theme="light"] .op-vial-tab[data-family="api"] { --op-tab-hue: 3, 105, 161; }
+html[data-ag-cs-theme="light"] .op-vial-tab[data-family="other"] { --op-tab-hue: 109, 40, 217; }
+.op-vial-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgb(var(--op-tab-hue));
+  opacity: 0.5;
+  transition: opacity 140ms ease, box-shadow 180ms ease, transform 200ms var(--op-ease-spring);
+}
+.op-vial-tab[data-channel="official"] .op-vial-tab-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px rgb(var(--op-tab-hue));
+  opacity: 0.8;
+}
+.op-vial-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.op-vial-tab:hover {
   color: var(--op-fg-primary);
+  background: rgba(var(--op-tab-hue), 0.08);
 }
-.op-vial-tab[data-tab="claude"][data-active="1"] {
-  background: rgba(217, 119, 87, 0.24);
+.op-vial-tab:hover .op-vial-tab-dot {
+  opacity: 0.9;
 }
-.op-vial-tab[data-tab="codex"][data-active="1"] {
-  background: rgba(16, 163, 127, 0.22);
+.op-vial-tab:active {
+  transform: scale(0.96);
+}
+.op-vial-tab:focus-visible {
+  outline: 1.5px solid var(--op-accent);
+  outline-offset: 1px;
+}
+.op-vial-tab[data-active="1"] {
+  color: var(--op-fg-primary);
+  background: linear-gradient(rgba(var(--op-tab-hue), 0.16), rgba(var(--op-tab-hue), 0.16)), var(--op-surface-elevated);
+  border-color: rgba(var(--op-tab-hue), 0.4);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+html[data-ag-cs-theme="light"] .op-vial-tab[data-active="1"] {
+  background: linear-gradient(rgba(var(--op-tab-hue), 0.07), rgba(var(--op-tab-hue), 0.07)), var(--op-surface-elevated);
+  border-color: rgba(var(--op-tab-hue), 0.32);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.op-vial-tab[data-active="1"] .op-vial-tab-dot {
+  opacity: 1;
+  transform: scale(1.12);
+  box-shadow: 0 0 6px rgba(var(--op-tab-hue), 0.8);
+}
+.op-vial-tab[data-active="1"][data-channel="official"] .op-vial-tab-dot {
+  box-shadow: inset 0 0 0 1.5px rgb(var(--op-tab-hue)), 0 0 6px rgba(var(--op-tab-hue), 0.7);
+}
+/* 当前会话实际所用配额池：底部短亮线（手动查看其他池时仍可一眼定位） */
+.op-vial-tab[data-current="1"]::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: rgb(var(--op-tab-hue));
+  opacity: 0.85;
+}
+.op-vial-tabs[data-dense="1"] .op-vial-tab {
+  padding: 0 5px;
+}
+.op-vial-tabs[data-dense="1"] .op-vial-tab-dot {
+  display: none;
 }
 
 .op-vial-qrow {
   display: grid;
-  grid-template-columns: 50px 1fr 106px;
+  grid-template-columns: 54px minmax(0, 1fr) minmax(96px, auto);
   align-items: center;
   gap: 8px;
   font-size: 11.5px;
 }
-.op-vial-qlabel { color: var(--op-fg-muted); }
+.op-vial-qlabel {
+  color: var(--op-fg-muted);
+  white-space: nowrap;
+}
+.op-vial-qval-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+}
 .op-vial-qval {
   text-align: right;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--op-fg-primary);
   white-space: nowrap;
+}
+.op-vial-qsub {
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--op-fg-muted);
+  white-space: nowrap;
+}
+.op-vial-qsub:empty {
+  display: none;
 }
 
 /* 配额页脚工具行：实测时间 / 缓存提示 + 精致手动刷新按钮（浅/深双模高对比） */
@@ -1843,4 +2393,26 @@ html[data-ag-cs-theme="dark"] .op-vial-quota-time[data-tone="error"] {
   line-height: 1.35;
   opacity: 0.62;
   user-select: text;
+}
+
+/* ----------------------------------------------------------------------------
+ * 遥测分态动效降级：动效等级「关闭」或系统开启「减少动态效果」时停用呼吸 / 脉冲
+ * ---------------------------------------------------------------------------- */
+html[data-ag-cs-motion="off"] .op-tele-live-dot,
+html[data-ag-cs-motion="off"] .op-tele-state,
+html[data-ag-cs-motion="off"] .op-tele-quota-val,
+html[data-ag-cs-motion="off"] .op-mini-badge::before {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .op-tele-live-dot,
+  .op-tele-state,
+  .op-tele-quota-val,
+  .op-mini-badge::before {
+    animation: none !important;
+  }
+  .op-vial-tab,
+  .op-vial-tab-dot {
+    transition: none !important;
+  }
 }

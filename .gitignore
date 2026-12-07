@@ -27,10 +27,15 @@ desktop.ini
 .patched-shortcuts.json
 .quota-cache.json
 local.config.json
+orca-obsidian-prism/local.config.json
+orca-obsidian-prism/user-config.state.json
 *.state.json
 *.cache.json
 
-# 临时验收截图与测试输出
+# 临时目录、验收截图与测试输出
+tmp/
+**/tmp/
+**/screenshots/
 **/tests/artifacts/
 **/artifacts/
 

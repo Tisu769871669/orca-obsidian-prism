@@ -31,7 +31,7 @@
 ## Orca 适配层（本项目新增，同样按 `GPL-3.0-only` 开源）
 
 - `src/orca-host-bridge.js`、`src/orca-effort-bridge.js`、`src/orca-optics-bridge.js`、`src/orca-runtime.js`、`src/orca-prism.css`、`src/bundle-manifest.json`
-- `src/local-config.mjs`、`src/quota-service.mjs`、`src/connectivity-service.mjs`、`src/session-kv-matcher.js`、`src/session-kv-service.mjs`、`src/stream-telemetry-engine.js`、`src/compact-advisor.js`、`src/daemon.mjs`、`src/cdp-client.mjs`、`src/shortcuts.mjs`
+- `src/local-config.mjs`、`src/quota-service.mjs`、`src/cc-pro-quota-service.mjs`、`src/claude-profiles.mjs`、`src/quota-pool-router.js`、`src/telemetry-view-model.js`、`src/connectivity-service.mjs`、`src/session-kv-matcher.js`、`src/session-kv-service.mjs`、`src/stream-telemetry-engine.js`、`src/compact-advisor.js`、`src/daemon.mjs`、`src/cdp-client.mjs`、`src/shortcuts.mjs`
 - `install.mjs`、`uninstall.mjs`、`restart-orca.mjs`、`scripts/sync-upstream.mjs`
 
 --- BEGIN UPSTREAM GPL NOTICE ---

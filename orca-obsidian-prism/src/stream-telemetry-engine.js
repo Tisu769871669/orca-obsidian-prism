@@ -28,9 +28,33 @@
   const MAX_REASONABLE_TTFT_SEC = 600;
 
   const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
-  const PREFIX_PROVIDER_RE = /(?:^|[:/])(?:agy|antigravity|codex|claude):([a-z0-9._-]{6,120})/i;
+  const PREFIX_PROVIDER_RE = /(?:^|[:/])(?:agy|antigravity|codex|claude|claude-code|pi):([a-z0-9._-]{6,120})/i;
   const LEGACY_P_RE = /(?:^|[:/])p:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::|$)/i;
   const CJK_CHAR_RE = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
+
+  function normalizeProviderKey(agent, modelRaw = '') {
+    const a = String(agent || '').trim().toLowerCase();
+    const m = String(modelRaw || '').trim().toLowerCase();
+    if (a === 'pi' || /(?:^|[\s(/])(?:magpie|magpie-hapi|hapi|deepseek)\//i.test(m)) return 'pi';
+    if (a.includes('antigravity') || a === 'agy' || a.includes('gemini')) return 'agy';
+    if (a.includes('codex') || a.includes('openai')) return 'codex';
+    if (a.includes('claude')) return 'claude';
+    if (!m) return '';
+    if (/\b(?:gpt|codex|o1|o3|o4)\b/.test(m)) return 'codex';
+    if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(m)) return 'claude';
+    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(m)) return 'agy';
+    return '';
+  }
+
+  function buildScopedSessionKey(sessionId, providerOrAgent = '', modelRaw = '', envId = '') {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return '';
+    const prov = normalizeProviderKey(providerOrAgent, modelRaw) || String(providerOrAgent || '').trim().toLowerCase();
+    const env = String(envId || '').trim().toLowerCase();
+    if (env && prov) return `${env}::${sid}::${prov}`;
+    if (prov) return `${sid}::${prov}`;
+    return sid;
+  }
 
   function round1(val) {
     return Math.round(val * 10) / 10;
@@ -73,7 +97,9 @@
   function extractProviderSessionId(input, { allowBare = true } = {}) {
     if (!input) return '';
     if (typeof input === 'object') {
-      const direct = String(input.id || input.rawId || input.raw_id || '').trim();
+      const direct = String(
+        input.id || input.rawId || input.raw_id || input.sessionId || input.session_id || input.conversationId || ''
+      ).trim();
       if (direct) return extractProviderSessionId(direct, { allowBare: true }) || direct.toLowerCase();
       if (input.key) return extractProviderSessionId(String(input.key), { allowBare: false });
       return '';
@@ -219,9 +245,14 @@
     const cacheReadTokens = nonNeg(
       usage.cache_read_input_tokens ?? usage.cacheReadInputTokens ?? usage.cache_read_tokens ?? usage.cacheReadTokens ?? cachedInputTokens
     );
-    const cacheCreationTokens = nonNeg(
+    let cacheCreationTokens = nonNeg(
       usage.cache_creation_input_tokens ?? usage.cacheCreationInputTokens ?? usage.cache_creation_tokens ?? usage.cacheCreationTokens
     );
+    if (cacheCreationTokens === 0 && usage.cache_creation && typeof usage.cache_creation === 'object') {
+      cacheCreationTokens =
+        nonNeg(usage.cache_creation.ephemeral_5m_input_tokens) +
+        nonNeg(usage.cache_creation.ephemeral_1h_input_tokens);
+    }
     const outputTokens = nonNeg(usage.output_tokens ?? usage.outputTokens ?? usage.completion_tokens ?? usage.completionTokens);
     const reasoningTokens = nonNeg(
       usage.reasoning_tokens ?? usage.reasoningTokens ?? usage.thought_tokens ?? usage.thoughtTokens ?? usage.thinking_tokens ?? usage.thinkingTokens
@@ -229,17 +260,33 @@
     const explicitVisibleOutput = nonNeg(
       usage.visible_output_tokens ?? usage.visibleOutputTokens ?? usage.text_output_tokens ?? usage.textOutputTokens
     );
+    const explicitUsedTokens = nonNeg(
+      rawUsageContainer.usedTokens ?? rawUsageContainer.used_tokens ?? usedNode?.usedTokens ?? usedNode?.tokens ?? usage.usedTokens ?? usage.used_tokens
+    );
+    const explicitWindowTokens = nonNeg(
+      rawUsageContainer.windowTokens ?? rawUsageContainer.window_tokens ?? rawUsageContainer.contextWindow ?? rawUsageContainer.context_window ?? rawUsageContainer.maxTokens ?? rawUsageContainer.max_tokens ?? rawUsageContainer.contextLimit ?? rawUsageContainer.context_limit ??
+      usage.windowTokens ?? usage.window_tokens ?? usage.contextWindow ?? usage.context_window ?? usage.maxTokens ?? usage.max_tokens
+    );
 
     const hasCacheSignal = cacheReadTokens > 0 || cacheCreationTokens > 0 || cachedInputTokens > 0;
     const isExplicitEstimate = kind === 'estimate';
-    // 估算结构且无任何缓存/输出信号时，拒绝充当真值
-    if (isExplicitEstimate && !hasCacheSignal && outputTokens <= 0) {
+    // 估算结构且无任何缓存/输出/上下文信号时，拒绝充当真值
+    if (isExplicitEstimate && !hasCacheSignal && outputTokens <= 0 && explicitUsedTokens <= 0 && inputTokens <= 0) {
       return null;
     }
 
     const agentLower = String(agentHint || '').toLowerCase();
     const isCodex = agentLower.includes('codex') || agentLower.includes('openai') || (cachedInputTokens > 0 && !cacheCreationTokens && usage.cache_read_input_tokens === undefined && usage.cacheReadInputTokens === undefined);
     const isClaude = agentLower.includes('claude') || cacheCreationTokens > 0;
+
+    let contextUsed = 0;
+    if (explicitUsedTokens > 0) {
+      contextUsed = explicitUsedTokens;
+    } else if (isCodex) {
+      contextUsed = nonNeg(usage.total_tokens ?? usage.totalTokens) || (inputTokens + (outputTokens || explicitVisibleOutput));
+    } else {
+      contextUsed = inputTokens + cacheReadTokens + cacheCreationTokens + (outputTokens || explicitVisibleOutput);
+    }
 
     let hitPct = null;
     const canTrustKv = !isExplicitEstimate && (inputTokens > 0 || cacheReadTokens > 0 || cacheCreationTokens > 0);
@@ -274,6 +321,8 @@
       outputTokens,
       reasoningTokens,
       visibleOutputTokens,
+      contextUsed,
+      contextMax: explicitWindowTokens,
       hitPct,
     };
   }
@@ -339,6 +388,7 @@
       bucket.currentTurn = null;
       bucket.lastCompleted = null;
       bucket.liveKv = createEmptyLiveKv();
+      bucket.liveContext = null;
     }
 
     function canonicalTurnUsageKey(turnId, fallback = '') {
@@ -371,6 +421,7 @@
           sessionId: key,
           providerSessionId: '',
           providerSessionExplicit: false,
+          providerKey: '',
           conversationName: '',
           agent: '',
           model: '',
@@ -386,6 +437,7 @@
           currentTurn: null,
           lastCompleted: null,
           liveKv: createEmptyLiveKv(),
+          liveContext: null,
           lastTouchedMs: nowMs,
         };
         sessions.set(key, bucket);
@@ -561,6 +613,22 @@
       return true;
     }
 
+    function ingestContextSnapshot(bucket, rawUsageContainer, nowMs = Date.now()) {
+      if (!bucket || !rawUsageContainer || typeof rawUsageContainer !== 'object') return;
+      const parsed = extractProtocolUsage(rawUsageContainer, bucket.agent || bucket.providerKey);
+      if (!parsed) return;
+      if (parsed.contextUsed > 0 || parsed.contextMax > 0) {
+        const prevMax = bucket.liveContext?.maxTokens || 0;
+        const prevUsed = bucket.liveContext?.usedTokens || 0;
+        bucket.liveContext = {
+          usedTokens: parsed.contextUsed > 0 ? Math.round(parsed.contextUsed) : prevUsed,
+          maxTokens: parsed.contextMax > 0 ? Math.round(parsed.contextMax) : prevMax,
+          exact: Boolean(parsed.exact),
+          updatedAt: nowMs,
+        };
+      }
+    }
+
     function resolveFinalOutputTokens(turnInfo, parsedUsage) {
       let finalTokens = turnInfo.visibleTokensEst;
       let usedExactTokens = false;
@@ -663,7 +731,10 @@
     function finalizeTurn(bucket, nowMs, rawUsageContainer = null, turnId = '', hostTs = 0, { cancelled = false } = {}) {
       const evtTurnId = String(turnId || '').trim();
       const turn = bucket.currentTurn;
-      const parsedUsage = rawUsageContainer ? extractProtocolUsage(rawUsageContainer, bucket.agent) : null;
+      const parsedUsage = rawUsageContainer ? extractProtocolUsage(rawUsageContainer, bucket.agent || bucket.providerKey) : null;
+      if (rawUsageContainer && parsedUsage && (!evtTurnId || !turn || turn.finalized || !turn.turnId || turn.turnId === evtTurnId)) {
+        ingestContextSnapshot(bucket, rawUsageContainer, nowMs);
+      }
 
       // 1) 已封口轮次：禁止文本/状态重开或重复计费；但若此前 turn.end 无 usage，允许该轮首次权威 usage 补录精确 TPS 与 KV
       if (evtTurnId && bucket.closedTurnIds.has(evtTurnId)) {
@@ -875,7 +946,8 @@
             bucket.closedTurnIds.add(tId);
           }
           if (body.contextUsage) {
-            const parsed = extractProtocolUsage(body.contextUsage, bucket.agent);
+            ingestContextSnapshot(bucket, body.contextUsage, nowMs);
+            const parsed = extractProtocolUsage(body.contextUsage, bucket.agent || bucket.providerKey);
             if (parsed && parsed.exact) {
               const recordedKv = ingestLiveKvUsage(bucket, parsed, canonicalTurnUsageKey(tId, `snap:${itemId}`));
               if (tId && recordedKv) bucket.usageAppliedTurnIds.add(tId);
@@ -1002,11 +1074,14 @@
             bucket.closedTurnIds.add(tId);
           }
           if (t.contextUsage) {
-            const parsed = extractProtocolUsage(t.contextUsage, bucket.agent);
+            ingestContextSnapshot(bucket, t.contextUsage, nowMs);
+            const parsed = extractProtocolUsage(t.contextUsage, bucket.agent || bucket.providerKey);
             if (parsed && parsed.exact) {
               const recordedKv = ingestLiveKvUsage(bucket, parsed, canonicalTurnUsageKey(tId, `snap:${latestTurn.itemId || 'latest'}`));
               if (tId && recordedKv) bucket.usageAppliedTurnIds.add(tId);
             }
+          } else if (page.contextUsage || payload.contextUsage) {
+            ingestContextSnapshot(bucket, page.contextUsage || payload.contextUsage, nowMs);
           }
           if (page.working === true && st === 'running') {
             if (!bucket.currentTurn || bucket.currentTurn.finalized) {
@@ -1103,8 +1178,10 @@
       }
 
       // 2) 标准扁平/投射分阶段协议事件
-      // 严禁把 usage_update（常含 0 缓存估算）喂入 KV 缓存统计！
+      // 严禁把 usage_update（常含 0 缓存估算）喂入 KV 缓存统计！但允许提取上下文 token 用量用于上下文环展示
       if (type === 'usage_update' || type === 'usage.update' || type === 'context_usage') {
+        const ctxContainer = payload.contextUsage || payload.usage || payload;
+        ingestContextSnapshot(bucket, ctxContainer, nowMs);
         return getSessionMetrics(sessionId);
       }
 
@@ -1326,6 +1403,14 @@
     function updateSessionMeta(sessionId, meta = {}, nowMs = Date.now()) {
       const bucket = ensureBucket(sessionId, nowMs);
       if (!bucket || !meta || typeof meta !== 'object') return null;
+      const nextAgent = typeof meta.agent === 'string' && meta.agent ? meta.agent : bucket.agent;
+      const nextModel = typeof meta.model === 'string' && meta.model ? meta.model : bucket.model;
+      const nextProvKey = normalizeProviderKey(meta.provider || nextAgent, nextModel);
+      if (bucket.providerKey && nextProvKey && bucket.providerKey !== nextProvKey) {
+        // 引擎/提供商切换时立即清空旧引擎速率、首字、上下文与 KV 缓存，彻底杜绝跨引擎串台
+        resetBucketRuntimeState(bucket);
+      }
+      if (nextProvKey) bucket.providerKey = nextProvKey;
       const pId = extractProviderSessionId(meta.providerSession || meta.providerSessionId, { allowBare: true });
       if (pId) switchProviderSessionIfChanged(bucket, pId, { explicit: true });
       if (typeof meta.conversationName === 'string' && meta.conversationName.trim()) {
@@ -1347,6 +1432,8 @@
         return {
           sessionId: key,
           providerSessionId: '',
+          provider: '',
+          model: '',
           conversationName: '',
           protocolConnected: false,
           active: false,
@@ -1358,6 +1445,8 @@
           quality: 'idle',
           exactTokens: false,
           liveKv: null,
+          contextUsed: null,
+          contextMax: null,
         };
       }
 
@@ -1396,6 +1485,8 @@
       return {
         sessionId: bucket.sessionId,
         providerSessionId: bucket.providerSessionId,
+        provider: bucket.providerKey || '',
+        model: bucket.model || '',
         conversationName: bucket.conversationName,
         protocolConnected: bucket.protocolConnected,
         active,
@@ -1407,6 +1498,8 @@
         quality: turn ? turn.liveQuality : last?.quality || 'idle',
         exactTokens: Boolean(last?.exactTokens && !turn),
         liveKv,
+        contextUsed: bucket.liveContext?.usedTokens > 0 ? bucket.liveContext.usedTokens : null,
+        contextMax: bucket.liveContext?.maxTokens > 0 ? bucket.liveContext.maxTokens : null,
       };
     }
 
@@ -1422,6 +1515,7 @@
       bucket.usageAppliedTurnIds.clear();
       bucket.closedTurnSnapshots.clear();
       bucket.liveKv = createEmptyLiveKv();
+      bucket.liveContext = null;
     }
 
     function resetSession(sessionId) {
@@ -1447,6 +1541,8 @@
   }
 
   return {
+    normalizeProviderKey,
+    buildScopedSessionKey,
     extractProviderSessionId,
     estimateTokensFromText,
     classifyRateSample,

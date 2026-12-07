@@ -4,7 +4,7 @@ Orca Obsidian Prism — Unofficial Community Port for Orca (非官方社区适�
 Port Maintainer / 移植维护者: Tisu769871669 (https://github.com/Tisu769871669/orca-obsidian-prism)
 License / 开源协议: GNU General Public License v3.0 only (GPL-3.0-only, 完整协议见 LICENSE)
 Modification & Release Notice (GPL-3.0 Sections 5(a) & 7(b)-(e)):
-  - Date of Modification / 修改日期: 2026-12-03
+  - Date of Modification / 修改日期: 2026-12-06 (v2.7.1; initial release 2026-12-03 v2.0.0)
   - Upstream Baseline / 上游基线: RMvdesi/obsidian-prism v1.0.9-beta.2 (commit bf64fdc9ce, GPL-3.0-only)
   - Scope of Changes / 改动说明:
     1. vendor/ 目录下 27 个上游物理、光学与 WebGL2 引擎文件保持上游原样（零修改），
@@ -12,7 +12,13 @@ Modification & Release Notice (GPL-3.0 Sections 5(a) & 7(b)-(e)):
     2. src/、install.mjs、uninstall.mjs、restart-orca.mjs、scripts/ 与 tests/ 为面向
        Orca 桌面客户端（stablyai/orca，MIT License）全新编写的独立零侵入 CDP 传输层、
        React Fiber 会话桥接层、可选配额/连接遥测服务、6 主题光学材质层与标题栏控制台。
-    3. 本套件严禁且绝不修改 Orca 任何二进制或 app.asar 文件，绝不读取或上传任何凭据/Token。
+    3. v2.0.0 -> v2.7.1 主要新增与改进（2026-12-06）：
+       - 用户配置持久化拆分（user-config.state.json），保持模板 config.json 只读零污染；
+       - Plan A 协议流首字速率引擎（精确 TTFT / TPS）与按会话作用域隔离的 KV 缓存匹配；
+       - Claude / CC Pro（经显式代理只读 OAuth 查额，严格 Fail-Closed）及托管账号目录发现；
+       - 可选 Magpie 多池（窗口型 / 余额型）动态路由与防串池架构；
+       - 适配 Orca 新版模型下拉原生胶囊推理强度滑块，并保护 Ultracode / 快速开关。
+    4. 本套件严禁且绝不修改 Orca 任何二进制或 app.asar 文件，绝不存储、打印、注入渲染进程或向任何第三方外传凭据/Token（可选本地 CC Pro 查额仅在内存按需读取本机 Claude OAuth 凭证并仅在配置显式代理时请求官方接口）。
 
 Non-Affiliation & Non-Endorsement Disclaimer / 非官方与非背书声明:
   本项目为独立的非官方社区移植作品，与上游项目 Obsidian Prism 及其作者 RMvdesi 无官方隶属、
