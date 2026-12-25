@@ -23,13 +23,17 @@ export function checkVendorContract(root = ROOT) {
     'vendor/vial-core.js': ['__agVialCore', 'mountPhysicalWaterVial'],
     'vendor/crystal-prism-core.js': ['__agCrystalPrismCore', 'mountCrystalPrismBar'],
     'vendor/effort-slider/upstream-client.js': ['AntigravityCodexEffortSlider', 'mountCodexEffortSlider'],
+    'vendor/effort-slider/model-sync-helper.js': ['__agPrismModelSync', 'findOpenPanel', 'resolveActiveTrigger', 'syncAllVisibleTriggers'],
     'vendor/periodic-picker/model-catalog.js': ['__agPeriodicModelCatalog', 'parseElementModelLabel'],
+    'vendor/periodic-picker/host-bridge.js': ['__agPeriodicHostBridge', 'formatOrchElementCompactBadge'],
+    'vendor/periodic-picker/periodic-2d-view.js': ['__agPeriodic2dView', 'createPeriodic2dView', 'classifyDirectAuxBadge', 'placeMiniBadge', 'getI18nPack'],
     'vendor/periodic-picker/periodic-2d-picker.js': ['__agPeriodic2dPicker', 'mountPeriodicPicker'],
     'vendor/periodic-picker/periodic-picker.js': ['__agPrismPeriodicPickerFactory', 'mountPeriodicPicker'],
     'vendor/ripple-core.js': ['__agCsRippleCore', 'createWaveField', 'createGlyphField', 'mountBrandHorizonGlow', 'parseCssColorToRgb'],
     'vendor/conv-aura.js': ['__agPrismConvAura', 'computeConvAuraOptics'],
     'vendor/model-glyph-crystal.js': ['__agPrismModelGlyphCrystal', 'parseModelLabelInfo'],
     'vendor/animated-icons.js': ['__agAnimatedIcons', 'renderGoogleSparkOrbitSvg'],
+    'vendor/stream-choreography.js': ['__agPrismStreamChoreography', 'createStreamChoreographyController'],
   };
   for (const [file, [global, ...methods]] of Object.entries(factories)) {
     for (const method of methods) {
@@ -75,7 +79,10 @@ export function checkVendorContract(root = ROOT) {
     const style = __agPrismConvAura.computeConvAuraOptics('idle', 0, 100, true, false, {}, 'subtle');
     const model = __agPrismModelGlyphCrystal.parseModelLabelInfo('Gemini 3 Pro (High)');
     const neon = __agPeriodicModelCatalog.parseElementModelLabel({ label: 'Gemini 4 Neon XHigh' });
+    const helium = __agPeriodicModelCatalog.parseElementModelLabel({ label: 'Gemini Helium (High)' });
     const unknownElem = __agPeriodicModelCatalog.parseElementModelLabel({ label: 'Unknown Custom Model' });
+    const orchBadges = [2, 10, 18].map((z) => __agPeriodicHostBridge.formatOrchElementCompactBadge(z));
+    const i18nLocales = Object.keys(__agPeriodic2dView.I18N_PACKS || {});
     const svg = __agAnimatedIcons.renderGoogleSparkOrbitSvg({ size: 14, tier: 'high' });
     const picker3dActive = probes.picker3d.getStatus().status === 'active';
     const result = {
@@ -83,6 +90,9 @@ export function checkVendorContract(root = ROOT) {
       crystalMode: crystal.getDebugState().rendererMode,
       aura: Boolean(style && typeof style === 'object'), brand: model.brand, svg: svg.includes('<svg'),
       neonBadge: neon ? String(neon.slotZ) + neon.symbol : null,
+      heliumBadge: helium ? String(helium.slotZ) + helium.symbol : null,
+      orchBadges,
+      hasViAndPtBr: i18nLocales.includes('vi') && i18nLocales.includes('pt-BR'),
       unknownElemIsNull: unknownElem === null,
       picker3dActive,
     };
@@ -107,6 +117,9 @@ export function checkVendorContract(root = ROOT) {
   assert.equal(behavior.aura, true);
   assert.equal(behavior.brand, 'gemini');
   assert.equal(behavior.neonBadge, '10Ne');
+  assert.equal(behavior.heliumBadge, '2He');
+  assert.deepEqual(behavior.orchBadges, ['0·2He', '0·10Ne', '0·18Ar']);
+  assert.equal(behavior.hasViAndPtBr, true);
   assert.equal(behavior.unknownElemIsNull, true);
   assert.equal(behavior.svg, true);
   assert.equal(behavior.picker3dActive, true);
@@ -311,5 +324,121 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     assert.equal(result.json.rolledBack, true);
     assert.match(result.json.error, /run-unit\.mjs/);
     afterRollback(f, 'sync/failing-unit', original, lock);
+  });
+  const tagUpstream = (f, name) => git(f.upstream, 'tag', '-a', name, '-m', 'fixture ' + name);
+  const registerAdaptation = (f, entry) => {
+    put(f.local, 'upstream-adaptations.json', JSON.stringify({ schemaVersion: 1, adaptations: [entry] }, null, 2) + '\n');
+    git(f.local, 'add', 'upstream-adaptations.json');
+    git(f.local, 'commit', '-qm', 'fixture adaptation');
+  };
+
+  test('--tag/--sha 精确锁定：拒绝 HEAD 漂移、缺失或错指 tag、半截 SHA 与普通目录来源', (t) => {
+    const f = fixture(t);
+    put(f.upstream, 'README.md', '稳定版文档\n');
+    const stable = f.commitUpstream();
+    tagUpstream(f, 'v2');
+    const ok = f.invoke('--check', ['--tag', 'v2', '--sha', stable]);
+    assert.equal(ok.status, 0);
+    assert.equal(ok.json.remoteSha, stable);
+    assert.equal(ok.json.remoteTag, 'v2');
+    assert.equal(ok.json.localTag, 'v1');
+    assert.equal(ok.json.upToDate, false);
+
+    put(f.upstream, 'README.md', '稳定版之后的新提交\n');
+    const drift = f.commitUpstream();
+    const moved = f.invoke('--check', ['--tag', 'v2', '--sha', stable]);
+    assert.equal(moved.status, 1);
+    assert.match(moved.json.error, /拒绝漂移/);
+    const wrongTag = f.invoke('--triage', ['--tag', 'v2', '--sha', drift]);
+    assert.equal(wrongTag.status, 1);
+    assert.match(wrongTag.json.error, /tag v2 不存在或未指向锁定 SHA/);
+    assert.match(f.invoke('--check', ['--tag', 'v9', '--sha', drift]).json.error, /tag v9 不存在/);
+    assert.match(f.invoke('--check', ['--tag', 'v2']).json.error, /必须同时提供/);
+    assert.match(f.invoke('--check', ['--tag', 'v2', '--sha', drift.slice(0, 12)]).json.error, /40 位完整/);
+
+    const extracted = path.join(f.dir, 'extract-pinned');
+    fs.mkdirSync(extracted);
+    for (const file of ['engine.js', 'README.md', ...LEGAL]) put(extracted, file, fs.readFileSync(path.join(f.upstream, file)));
+    const plain = f.invoke('--check', ['--tag', 'v2', '--sha', drift], extracted);
+    assert.equal(plain.status, 1);
+    assert.match(plain.json.error, /普通目录无法校验提交身份/);
+  });
+
+  test('C 级变更须对锁定 tag+SHA 逐条登记适配，新增上游模块落入 vendor 并写入锁文件', (t) => {
+    const f = fixture(t);
+    put(f.upstream, 'engine.js', baseApi.replace('options = {}', 'options = {}, extra = 0'));
+    const helper = 'globalThis.__agFixtureHelper = { ping() { return 1; } };\n';
+    put(f.upstream, 'helper.js', helper);
+    const stable = f.commitUpstream();
+    tagUpstream(f, 'v2');
+    const pin = ['--tag', 'v2', '--sha', stable];
+    const expected = ['added: helper.js', 'vendor/engine.js.__agFixtureEngine.mount'];
+    const accepted = { [expected[0]]: '新增辅助模块按上游原样落入 vendor', [expected[1]]: '新增可选尾参，桥接层调用不受影响' };
+
+    const blocked = f.invoke('--sync', pin);
+    assert.equal(blocked.status, 1);
+    assert.equal(blocked.json.level, 'C');
+    assert.deepEqual(blocked.json.blockers, expected);
+    assert.match(blocked.json.error, /逐条登记/);
+
+    const entry = { tag: 'v2', sha: stable, acceptedBlockers: { [expected[0]]: accepted[expected[0]] }, addedFiles: { 'helper.js': 'vendor/helper.js' } };
+    registerAdaptation(f, entry);
+    const partial = f.invoke('--sync', pin);
+    assert.equal(partial.status, 1);
+    assert.deepEqual(partial.json.adaptation.unresolved, [expected[1]]);
+    assert.match(partial.json.error, /未登记适配/);
+
+    registerAdaptation(f, { ...entry, acceptedBlockers: { ...accepted, 'vendor/engine.js.__agFixtureEngine.ghost': '多余登记' } });
+    assert.match(f.invoke('--sync', pin).json.error, /适配登记与实际 C 级变更不一致/);
+
+    registerAdaptation(f, { ...entry, acceptedBlockers: accepted, addedFiles: {} });
+    assert.deepEqual(f.invoke('--sync', pin).json.adaptation.unresolved, [expected[0]]);
+
+    registerAdaptation(f, { ...entry, acceptedBlockers: accepted });
+    const unpinned = f.invoke('--sync');
+    assert.equal(unpinned.status, 1);
+    assert.equal(unpinned.json.adaptation, undefined);
+    assert.equal(f.branch(), 'main');
+
+    const original = f.head();
+    const result = f.invoke('--sync', [...pin, '--branch', 'sync/fixture-v2']);
+    assert.equal(result.status, 0, JSON.stringify(result.json));
+    assert.equal(result.json.synced, true);
+    assert.equal(result.json.adaptation.accepted, 2);
+    assert.equal(f.branch(), 'sync/fixture-v2');
+    assert.equal(git(f.local, 'rev-parse', 'main'), original);
+    assert.equal(git(f.local, 'log', '-1', '--format=%s'), 'chore(prism): sync upstream v2 ' + stable.slice(0, 12));
+    assert.equal(f.clean(), true);
+    assert.equal(fs.readFileSync(path.join(f.local, 'vendor/helper.js'), 'utf8'), helper);
+    const lock = verifyLock(f.local);
+    assert.deepEqual(lock.upstream, { repository: 'fixture', tag: 'v2', sha: stable });
+    assert.ok(lock.files.some((file) => file.upstreamPath === 'helper.js' && file.localPath === 'vendor/helper.js'));
+    assert.deepEqual(lock.files.map((file) => file.localPath), [...lock.files.map((file) => file.localPath)].sort());
+    const after = f.invoke('--check', pin);
+    assert.equal(after.json.upToDate, true);
+    assert.equal(after.json.localTag, 'v2');
+  });
+
+  test('含新增模块的同步门禁失败时删除新增文件与空目录、回滚锁文件并删除失败分支', (t) => {
+    const f = fixture(t);
+    put(f.local, 'fail-gate', '模拟门禁失败\n');
+    git(f.local, 'add', 'fail-gate');
+    git(f.local, 'commit', '-qm', 'fixture failing gate');
+    put(f.upstream, 'helper.js', 'globalThis.__agFixtureHelper = {};\n');
+    const stable = f.commitUpstream();
+    tagUpstream(f, 'v2');
+    registerAdaptation(f, {
+      tag: 'v2', sha: stable,
+      acceptedBlockers: { 'added: helper.js': '新增辅助模块' },
+      addedFiles: { 'helper.js': 'vendor/nested/helper.js' },
+    });
+    const original = f.head();
+    const lock = fs.readFileSync(path.join(f.local, LOCK));
+    const result = f.invoke('--sync', ['--tag', 'v2', '--sha', stable, '--branch', 'sync/failing-added']);
+    assert.equal(result.status, 1);
+    assert.equal(result.json.rolledBack, true, JSON.stringify(result.json));
+    assert.match(result.json.error, /run-unit\.mjs/);
+    assert.equal(fs.existsSync(path.join(f.local, 'vendor/nested')), false);
+    afterRollback(f, 'sync/failing-added', original, lock);
   });
 }

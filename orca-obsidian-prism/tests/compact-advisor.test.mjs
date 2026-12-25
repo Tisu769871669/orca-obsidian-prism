@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import '../src/i18n.js';
 import '../src/compact-advisor.js';
 
 const {

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN" data-hz="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>晨线 · 原型</title>
+<link rel="stylesheet" href="../orca-base.css"><link rel="stylesheet" href="horizon.css"><link rel="stylesheet" href="shell.css">
+</head>
+<body>
+<div id="sky" aria-hidden="true"></div>
+<div id="win">
+  <header class="bar">
+    <div class="bar-l"><b>Orca</b><i data-i="panel"></i><span class="sp"></span><i data-i="left"></i><i data-i="right" class="off"></i></div>
+    <div class="tabs"><div class="tab on"><span data-m="claude"></span>底栏卡住 <i data-i="x"></i></div><div class="tab"><span data-m="openai"></span>额度页回归</div><i data-i="plus"></i></div>
+    <div class="bar-r"><div class="tab on"><span class="pstar">✦</span>改动</div><div class="tab">文件</div><span class="sp"></span><button class="try-btn" type="button" aria-expanded="false">切换样子</button><i data-i="min"></i><i data-i="max"></i><i data-i="x"></i></div>
+  </header>
+  <nav class="rail"><i data-i="layers" class="on"></i><i data-i="bell"></i><i data-i="list"></i><i data-i="cal"></i><i data-i="blocks"></i><span class="sp"></span><span class="me">T</span></nav>
+  <aside class="side">
+    <div class="search"><i data-i="search"></i>搜索</div>
+    <h6>机器人<span class="sp"></span><i data-i="plus"></i></h6>
+    <div class="bot"><span class="av" style="--h:28"></span><p><b>代码助手</b><small>底栏那条修好了，在补测试</small></p><em>刚刚</em></div>
+    <div class="bot"><span class="av" style="--h:205"></span><p><b>资料员</b><small>整理了 12 条更新</small></p><em>8 分</em></div>
+    <div class="bot"><span class="av" style="--h:265"></span><p><b>审稿</b><small>没有发现新问题</small></p><em>1 时</em></div>
+    <h6>项目<span class="sp"></span><i data-i="plus"></i></h6>
+    <div class="proj"><span class="pj">P</span>prism-desk</div>
+    <div class="wt on"><p>底栏卡住<small><span data-m="claude"></span><span class="wt-st">等你说话</span></small></p><em class="wt-run"></em></div>
+    <div class="wt"><p>额度页回归<small><span data-m="openai"></span>全部通过</small></p><em>12 分</em></div>
+    <div class="wt"><p>弹窗定位<small><span data-m="claude"></span>已合并</small></p><em>昨天</em></div>
+    <div class="proj"><span class="pj b">S</span>star-notes</div>
+    <div class="wt"><p>导出 Markdown<small><span data-m="gemini"></span>等你看一眼</small></p><em>2 天</em></div>
+  </aside>
+  <main class="chat">
+    <div class="scroll"><div class="col"></div></div>
+    <div class="composer" data-composer-field>
+      <div class="body">
+      <div class="fail" hidden></div>
+      <div class="chips" hidden></div>
+      <div class="editor" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="给 Opus 5.6 写点什么" data-ph="随便问，@ 引用文件，/ 用命令" spellcheck="false"></div>
+      </div>
+      <div class="tools">
+        <button class="ib add" type="button" aria-label="添加图片或文件" aria-haspopup="menu"><i data-i="plus"></i></button>
+        <button class="perm" type="button"><i data-i="shield"></i><span>完全访问</span></button>
+        <div class="read" role="group" aria-label="额度、速率和上下文"></div>
+        <button class="model" type="button" aria-haspopup="dialog"><span data-m="claude"></span><span class="mn">Opus 5.6</span><em>超高</em><i data-i="down"></i></button>
+        <button class="ib" type="button" aria-label="语音"><i data-i="mic"></i></button>
+      </div>
+    </div>
+    <div class="panel addmenu" role="menu" hidden><button role="menuitem" data-add="img">添加一张图片</button><button role="menuitem" data-add="file">引用 stream-telemetry-engine.js</button><button role="menuitem" data-add="long">粘贴一大段文字</button></div>
+    <div class="panel queued" role="dialog" aria-label="排队的消息" hidden></div>
+    <div class="panel menu" role="dialog" aria-label="选模型和推理强度" hidden></div>
+    <div class="panel pop" role="dialog" aria-label="额度" hidden></div>
+  </main>
+  <section class="hub"><i class="drag" title="拖动改宽度"></i><img alt="改动"></section>
+  <footer class="status"><span><i data-i="branch"></i>main</span><span class="sp"></span><span>2 台机器</span><span><b class="led"></b>已连接</span></footer>
+</div>
+<div class="try" hidden></div>
+<script src="../../orca-obsidian-prism/vendor/dual-mascot-rig.js"></script>
+<script src="../../orca-obsidian-prism/src/quota-pool-router.js"></script>
+<script src="../../orca-obsidian-prism/src/telemetry-view-model.js"></script>
+<script src="../marks.js"></script><script src="../parts.js"></script>
+<script src="paint.js"></script><script src="horizon.js"></script><script src="panels.js"></script><script src="proto.js"></script>
+</body></html>

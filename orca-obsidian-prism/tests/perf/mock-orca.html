@@ -1,0 +1,331 @@
+<!doctype html>
+<!-- 仿 Orca 测试页：只复刻 Prism 用到的结构与选择器（以 src/ 选择器和 tests/cdp-e2e-verify.mjs 断言为准），不含任何真实会话内容 -->
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>Orca mock</title>
+<style>
+  :root { --background:#0f1014; --card:#16171d; --foreground:#e8e8ee; --muted-foreground:#8d90a0; --border:#2a2c36; --primary:#669df6; }
+  html.light { --background:#ffffff; --card:#f7f7f9; --foreground:#17181c; --muted-foreground:#6b6f7c; --border:#dcdee4; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--background); color:var(--foreground); font:14px/1.55 "DejaVu Sans","Noto Sans CJK SC",sans-serif; }
+  button { font:inherit; color:inherit; background:none; border:1px solid transparent; border-radius:8px; padding:3px 8px; }
+  #app { display:grid; grid-template:36px 1fr 24px / 260px 1fr; height:100%; }
+  #title { grid-column:1/3; border-bottom:1px solid var(--border); display:flex; align-items:center; padding:0 12px; }
+  aside { background:var(--background); border-right:1px solid var(--border); overflow:auto; }
+  aside [role="option"] { padding:6px 12px; }
+  aside [aria-selected="true"] { background:var(--card); }
+  main { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  [role="tablist"] { display:flex; gap:4px; padding:4px 10px; border-bottom:1px solid var(--border); }
+  [role="tab"][aria-selected="true"] { background:var(--card); }
+  .native-chat-appearance { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; isolation:isolate; }
+  .native-chat-appearance[hidden] { display:none; }
+  .bg-chat-pane { flex:1; min-height:0; overflow:auto; background-color:var(--chat-pane, var(--background)); }
+  .chat-list { width:min(760px, 92%); margin:0 auto; padding:16px 0 24px; }
+  .msg { padding:8px 0; content-visibility:visible; }
+  .msg[data-role="user"] > div { background:var(--card); border-radius:12px; padding:8px 12px; margin-left:20%; }
+  pre { background:var(--card); border-radius:10px; padding:10px; overflow:auto; }
+  .native-chat-appearance { container-type:size; --spacing:4px; }
+  .composer-dock { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .composer-field { container:composer-field / inline-size; flex:none; }
+  .composer-wrap { position:relative; width:min(760px, 92%); margin:0 auto; padding:6px 0 10px; }
+  .editor { max-height:min(24em, 46cqh); overflow-y:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .bar { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; }
+  .bar > div { display:flex; align-items:center; gap:6px; flex:none; }
+  .send { width:32px; height:32px; padding:0; border-radius:50%; background:var(--primary); display:inline-flex; align-items:center; justify-content:center; }
+  .send:disabled { opacity:.4; }
+  .tray { width:min(740px, 90%); margin:0 auto; border:1px solid var(--border); border-radius:12px; background:var(--card); padding:6px 10px; font-size:12px; }
+  .shots { display:flex; flex-wrap:wrap; gap:8px; padding:4px; } .shots i { width:56px; height:56px; border-radius:8px; background:#456; }
+  #panes.split { display:flex !important; flex:1; min-height:0; } #panes.split > * { flex:1; min-width:0; }
+  .sheet { position:absolute; inset:0; padding:30px; background:var(--background); z-index:3; }
+  .native-chat-composer-card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:10px 12px; }
+  .editor { min-height:44px; outline:none; }
+  .row { display:flex; align-items:center; gap:6px; }
+  .grow { flex:1; }
+  #status { grid-column:1/3; border-top:1px solid var(--border); font-size:12px; display:flex; align-items:center; padding:0 10px; }
+  [data-radix-popper-content-wrapper] { position:fixed; z-index:50; }
+  [role="dialog"] { background:var(--card); border:1px solid var(--border); border-radius:12px; width:340px; padding:10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="title">Orca</div>
+  <aside data-worktree-sidebar><div class="worktree-sidebar-scrollbar" id="side"></div></aside>
+  <main>
+    <div role="tablist" id="tabs"></div>
+    <div id="panes" style="display:contents"></div>
+  </main>
+  <div id="status"><span class="grow">main</span><button data-usage-trigger aria-label="使用量">用量 62%</button></div>
+</div>
+<script>
+(() => {
+  const FIBER = '__reactFiber$mock';
+  const params = new URLSearchParams(location.search);
+  const TURNS = Number(params.get('turns') || 160);
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    n.append(...kids);
+    return n;
+  };
+  // 按真实 Orca 的深度造一条 Fiber 链：props 按层分布，hook 链挂在指定层
+  const chain = (depth, propsAt = {}, hooksAt = {}) => {
+    let parent = null;
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      let hook = null;
+      for (const ms of [...(hooksAt[i] || [])].reverse()) hook = { memoizedState: ms, next: hook };
+      parent = { memoizedProps: propsAt[i] || { className: 'x', children: null }, memoizedState: hook, return: parent, alternate: null, stateNode: null };
+    }
+    return parent;
+  };
+
+  const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'].map((v) => ({ value: v, label: v }));
+  const MODELS = [['claude-opus-5-6', 'Opus 5.6'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['gpt-6-codex', 'GPT-6 Codex'], ['gemini-4-neon', 'Gemini 4 Neon']];
+  const LOREM = '这一段是测试用的长对话正文，用来模拟真实会话里的段落排版、换行和行内代码。The quick brown fox jumps over the lazy dog while the renderer keeps painting. ';
+
+  const sessions = ['s-alpha', 's-beta'].map((id, i) => ({
+    id, tab: 'tab-' + id, agent: i ? 'codex' : 'claude', model: i ? 'gpt-6-codex' : 'claude-opus-5-6', effort: 'high',
+    used: i ? 41000 : 236000, max: i ? 272000 : 1000000, working: false,
+  }));
+  const statusSubs = new Set();
+  const sessionSubs = new Map();
+  const mock = (window.__mock = { keys: [], sent: [], sessions, active: 0, calls: { save: 0, set: 0 } });
+
+  const modelLabel = (s) => MODELS.find((m) => m[0] === s.model)?.[1] || s.model;
+  function refreshFiber(s) {
+    const model = { id: 'model', category: 'model', kind: { currentValue: s.model, choices: MODELS.map(([value, label]) => ({ value, label })) } };
+    const effort = { id: 'effort', category: 'thought_level', kind: { currentValue: s.effort, choices: EFFORTS } };
+    const onSet = async (opt, val) => { mock.calls.set += 1; if (opt.id === 'model') s.model = val; else s.effort = val; syncSession(s); };
+    const snapshot = [model, effort];
+    const surface = { setOption: onSet, getSnapshot: () => snapshot };
+    const ctx = { usedTokens: s.used, windowTokens: s.max, percentage: (s.used / s.max) * 100 };
+    const filler = Array.from({ length: 12 }, (_, i) => ({ current: i }));
+    s.btn[FIBER] = chain(60, {
+      6: { open: false, onOpenChange() {} },
+      9: { model, options: [effort], onSet, isWorking: s.working },
+      14: { surface }, 22: { agent: s.agent }, 30: { contextUsage: ctx },
+    });
+    s.pane[FIBER] = chain(44, {
+      4: { sessionId: s.id, agent: s.agent, isWorking: s.working }, 9: { tabId: s.tab },
+      14: { worktreePath: 'D:\\work\\demo', fileLinkContext: { worktreePath: 'D:\\work\\demo', sourceTabId: s.tab } },
+      20: { providerSession: { id: '11111111-2222-4333-8444-55555555555' + s.index } },
+    }, { 2: filler, 5: filler, 8: filler, 12: filler, 26: [{ conversationName: '会话 ' + s.id }] });
+  }
+  const usageBtn = document.querySelector('[data-usage-trigger]');
+  function refreshUsageFiber(used = 38, resets = [4102444800, 4102444800]) {
+    const filler = Array.from({ length: 40 }, (_, i) => ({ current: i }));
+    const claude = { provider: 'claude', status: 'ok', updatedAt: Date.now(), session: { usedPercent: used, resetsAt: resets[0] }, weekly: { usedPercent: 21, resetsAt: resets[1] }, usageMetadata: { authProvenance: 'system' } };
+    usageBtn[FIBER] = chain(44, {}, { 3: filler, 8: filler, 15: [...filler, { kind: 'local', ownerLabel: '', rateLimits: { claude } }], 21: filler });
+  }
+
+  // 发送 / 停止是同一个按钮（Orca NativeChatComposerActions）：在干活且没写字时是停止，没字时禁用
+  function syncSend(s) {
+    const draft = Boolean(s.editor.textContent.trim()) || s.shots > 0, stops = s.working && !draft;
+    s.send.disabled = !stops && !draft;
+    s.send.toggleAttribute('data-stop', stops);
+    if (stops) s.send.setAttribute('data-native-chat-critical-action', 'stop'); else s.send.removeAttribute('data-native-chat-critical-action');
+    s.send.setAttribute('aria-label', stops ? '停止' : '发送');
+    s.pane.setAttribute('data-native-chat-working', String(s.working));
+  }
+  function wireComposer(s) {
+    s.editor.addEventListener('input', () => syncSend(s));
+    s.editor.addEventListener('keydown', (e) => { mock.keys.push(e.key); if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!s.send.disabled) s.send.click(); } });
+    s.send.addEventListener('mousedown', (e) => e.preventDefault());
+    s.send.addEventListener('click', (e) => { if (e.detail > 1) return; mock.sent.push([s.id, s.send.getAttribute('data-native-chat-critical-action') === 'stop' ? 'stop' : 'send', s.editor.innerText]); if (mock.onSend) mock.onSend(s); });
+  }
+  function syncSession(s) {
+    s.btn.setAttribute('aria-label', '模型 ' + modelLabel(s) + ', 推理强度 ' + s.effort);
+    if (s.nameEl.data !== modelLabel(s)) s.nameEl.data = modelLabel(s);
+    const pct = ((s.used / s.max) * 100).toFixed(0);
+    s.ctx.setAttribute('aria-label', `上下文 ${Math.round(s.used / 1000)}k / ${Math.round(s.max / 1000)}k 已用 ${pct}%`);
+    syncSend(s);
+    refreshFiber(s);
+  }
+
+  function message(i, role) {
+    const m = el('div', { class: 'msg', 'data-role': role, 'data-message-role': role });
+    if (role === 'user') { m.append(el('div', {}, el('p', {}, '问题 ' + i + '：' + LOREM))); return m; }
+    m.append(el('button', { 'aria-expanded': i % 5 === 0 ? 'true' : 'false', type: 'button' }, '已思考 ' + ((i * 7) % 40) + ' 秒'));
+    m.append(el('div', {}, i % 5 === 0 ? '思考内容 ' + LOREM : ''));
+    for (let k = 0; k < 3; k += 1) m.append(el('p', {}, LOREM.repeat(2 + (i % 3))));
+    if (i % 3 === 0) m.append(el('pre', {}, el('code', {}, 'function demo' + i + '() {\n  return ' + i + ';\n}\n'.repeat(6))));
+    return m;
+  }
+
+  sessions.forEach((s, i) => {
+    s.index = i;
+    s.nameEl = document.createTextNode('');
+    s.btn = el('button', { type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-state': 'closed' }, s.nameEl);
+    s.ctx = el('button', { type: 'button' }, '◔');
+    s.send = el('button', { type: 'button', class: 'send' });
+    s.send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+    s.editor = el('div', { class: 'editor', contenteditable: 'true', 'data-lexical-editor': 'true', role: 'textbox' }, el('p', {}, el('br')));
+    s.list = el('div', { class: 'chat-list' });
+    for (let t = 0; t < (i ? 6 : TURNS); t += 1) s.list.append(message(t, 'user'), message(t, 'assistant'));
+    s.scroller = el('div', { class: 'bg-chat-pane', 'data-native-chat-scroll': '' }, s.list);
+    s.card = el('div', { class: 'native-chat-composer-card' }, s.editor,
+      el('div', { class: 'row' }, el('div', { class: 'bar group/toolbar' }, el('div', {}, el('div', { 'data-composer-control': 'attach' }, el('button', { type: 'button', 'aria-label': '添加附件' }, '+')), el('div', { 'data-composer-control': 'permissions' }, el('button', { type: 'button' }, '完全访问'))),
+        el('div', { class: 'ml-auto' }, el('div', { 'data-composer-control': 'model' }, s.btn), el('div', { 'data-composer-control': 'context' }, s.ctx), el('div', { class: 'inline-flex' }, s.send)))));
+    s.field = el('div', { class: 'composer-field bg-none', 'data-composer-field': '' }, el('div', { class: 'composer-wrap' }, s.card, el('div', { class: 'row', style: 'font-size:12px' }, 'local demo')));
+    s.dock = el('div', { class: 'composer-dock', 'data-native-chat-dock': '' }, s.field);
+    s.pane = el('div', { class: 'native-chat-appearance isolate', 'data-native-chat-root': 'true' }, s.scroller, s.dock);
+    wireComposer(s);
+    s.tabEl = el('button', { role: 'tab', type: 'button', 'aria-selected': 'false' }, '会话 ' + s.id);
+    s.tabEl.addEventListener('click', () => mock.switchTo(i));
+    document.getElementById('tabs').append(s.tabEl);
+    document.getElementById('panes').append(s.pane);
+    syncSession(s);
+  });
+  for (let i = 0; i < 40; i += 1) document.getElementById('side').append(el('div', { role: 'option', 'aria-selected': i === 2 ? 'true' : 'false' }, '工作区 ' + i));
+  refreshUsageFiber();
+
+  mock.switchTo = (i) => {
+    mock.active = i;
+    sessions.forEach((s, k) => { s.pane.hidden = k !== i; s.tabEl.setAttribute('aria-selected', String(k === i)); });
+    sessions[i].scroller.scrollTop = 1e9;
+  };
+  mock.setModel = (value) => { const s = sessions[mock.active]; s.model = value; s.agent = /^gpt/.test(value) ? 'codex' : 'claude'; syncSession(s); };
+  mock.setEffort = (value) => { const s = sessions[mock.active]; s.effort = value; syncSession(s); };
+  // React 重建输入卡片：节点全部换新，旧节点丢弃
+  mock.remountComposer = () => {
+    const s = sessions[mock.active], old = s.card, next = old.cloneNode(true);
+    for (const own of next.querySelectorAll('.op-telemetry-strip, [data-ag-owned], canvas, .ag-pp-mini-keycap')) own.remove();
+    for (const a of ['data-hz-fit', 'data-orca-prism-composer', 'data-ag-cs-prism-box', 'data-ag-cs-prism-canvas', 'data-hz-card', 'style']) next.removeAttribute(a);
+    next.querySelector('[data-hz-bar]')?.removeAttribute('data-hz-bar');
+    s.btn = next.querySelector('[data-composer-control="model"] button');
+    s.btn.replaceChildren((s.nameEl = document.createTextNode('')));
+    s.editor = next.querySelector('.editor');
+    s.ctx = next.querySelector('[data-composer-control="context"] button');
+    s.send = next.querySelector('.send');
+    wireComposer(s);
+    s.ctx.removeAttribute('data-op-vial-bound');
+    old.replaceWith(next);
+    s.card = next;
+    syncSession(s);
+  };
+  // 只改 Fiber、不动 DOM：模拟 Orca 内部状态变了但界面没有变化
+  mock.setContextSilently = (used) => { const s = sessions[mock.active]; s.used = used; refreshFiber(s); };
+  mock.setUsageSilently = refreshUsageFiber;
+  mock.setTheme = (dark) => { document.documentElement.className = dark ? 'dark' : 'light'; };
+  mock.openModelMenu = () => {
+    const s = sessions[mock.active];
+    const en = document.documentElement.lang === 'en';
+    const track = el('div', { role: 'slider', tabindex: '0', 'aria-label': en ? 'Effort' : '推理强度', style: 'width:120px;height:20px' });
+    const foot = el('div', { style: '--option-rows-height:40px' }, el('div', {}, el('div', { class: 'flex row' }, el('div', { 'data-option-id': 'effort' }, en ? 'Effort' : '推理强度', track), el('button', { 'data-slot': 'toggle', type: 'button' }, en ? 'Fast' : '快速'))));
+    const dlg = el('div', { role: 'dialog', 'data-state': 'open' }, el('input', { placeholder: en ? 'Search all models and agents…' : '搜索所有模型和智能体…' }),
+      el('div', { role: 'listbox' }, ...MODELS.map((m) => el('div', { role: 'option' }, m[1]))), foot);
+    const wrap = el('div', { 'data-radix-popper-content-wrapper': '' }, dlg);
+    const r = s.btn.getBoundingClientRect();
+    wrap.style.left = Math.max(8, r.right - 340) + 'px';
+    wrap.style.bottom = innerHeight - r.top + 8 + 'px';
+    document.body.append(wrap);
+    s.btn.setAttribute('data-state', 'open');
+    mock.menu = wrap;
+  };
+  mock.closeModelMenu = () => { mock.menu?.remove(); mock.menu = null; sessions[mock.active].btn.setAttribute('data-state', 'closed'); };
+
+  // ---- 输入区周围的各种样子（结构照 Orca 1.4.319 的 native-chat/composer 与 pane/dock） ----
+  const now = () => sessions[mock.active];
+  mock.type = (text) => { const s = now(); s.editor.focus(); document.execCommand('insertText', false, text); };
+  mock.clear = () => { const s = now(); s.editor.replaceChildren(el('p', {}, el('br'))); s.shots = 0; s.card.querySelector('.shots')?.remove(); syncSend(s); };
+  mock.addShots = (n) => { const s = now(); s.shots = n; s.card.prepend(el('div', { class: 'shots', 'data-native-chat-composer-attachments': '' }, ...Array.from({ length: n }, () => el('i')))); syncSend(s); };
+  mock.addNotice = (kind) => { now().card.before(el('ul', { class: 'tray notice' }, el('li', { 'data-notice-kind': kind }, el('p', {}, '没发出去：网络断了')))); };
+  mock.addQueue = (editing) => { const s = now(), tray = el('div', { 'data-native-chat-composer-tray-stack': '' }, el('div', { class: 'tray', 'data-native-chat-composer-tray-frame': '' }, el('div', { 'data-composer-tray-row': '' }, '排队的消息')));
+    if (editing) { const f = el('div', { 'data-composer-field': '' }, el('div', { class: 'native-chat-composer-card' }, el('div', { class: 'editor', contenteditable: 'true' }, '改这条'), el('div', { class: 'bar group/toolbar' }, el('div'), el('div', {}, el('div', { 'data-composer-control': 'model' }, el('button', {}, 'Opus')), el('div', {}, el('button', { type: 'button' }, '保存')))))); tray.firstChild.append(f); }
+    s.field.before(tray); return tray; };
+  mock.reset = () => { document.querySelectorAll('.notice, [data-native-chat-composer-tray-stack], .sheet, .question').forEach((n) => n.remove()); sessions.forEach((s) => { s.field.hidden = false; }); mock.split(false); mock.clear(); };
+  // Orca 用 <Activity> 藏起会话再露出来：卡片还在，编辑器换成新的节点
+  mock.swapEditor = () => { const s = now(), old = s.editor, next = old.cloneNode(true); s.pane.hidden = true; old.replaceWith(next); s.editor = next; next.addEventListener('input', () => syncSend(s)); s.pane.hidden = false; };
+  mock.split = (on) => { document.getElementById('panes').className = on ? 'split' : ''; sessions.forEach((s, k) => { s.pane.hidden = !on && k !== mock.active; }); };
+  mock.question = () => { const s = now(); s.field.hidden = true; s.dock.append(el('div', { class: 'tray question', 'data-native-chat-question-card': '' }, '要继续吗？', el('button', {}, '好'))); };
+  mock.sheet = (html) => { now().pane.hidden = true; document.querySelector('main').append(Object.assign(el('div', { class: 'sheet' }), { innerHTML: html })); };
+  mock.launchCard = () => mock.sheet('<div style="width:560px;margin:180px auto;border:1px solid"><div class="p-1.5 flex flex-wrap items-start"><div class="editor" contenteditable="true" id="launch" data-native-chat-prompt-editor></div><button type="button">语音</button></div></div>');
+  mock.terminalPage = () => mock.sheet('<div class="xterm" style="height:100%"><textarea id="term"></textarea></div>');
+  mock.settingsPage = () => mock.sheet('<h2>设置</h2><input id="set"><select><option>一</option></select>');
+  mock.translucent = (on) => { document.querySelector('aside').style.background = on ? 'rgba(20,24,40,.3)' : ''; };
+
+  // ---- 流式输出：正文按 50ms 追加，协议事件按 100ms 推送（与 Orca 的 agentSession.subscribe 同形） ----
+  let stream = null;
+  mock.startStream = ({ protocol = true, chunk = 9, text = '' } = {}) => {
+    const s = sessions[mock.active];
+    const turnId = 'turn-' + Math.floor(performance.now());
+    const itemId = `legacy:${s.agent}:${s.id}:turn-lifecycle%3A${turnId}`;
+    const msg = el('div', { class: 'msg', 'data-role': 'assistant', 'data-message-role': 'assistant' });
+    let p = el('p', {}, '');
+    const texts = [];
+    let node = document.createTextNode('');
+    p.append(node); msg.append(p); s.list.append(msg);
+    s.working = true; syncSession(s);
+    const started = Date.now();
+    const push = (extra, items) => { if (protocol) for (const cb of sessionSubs.get(s.id) || []) cb({ result: { type: 'batch', hostNow: Date.now(), working: s.working, latestTurn: { itemId, turn: { turnId, state: s.working ? 'running' : 'completed', requestedAt: started } }, batch: { items }, ...extra } }); };
+    push({}, [{ itemId, observedAt: started, body: { kind: 'turn', turnId, state: 'running', requestedAt: started } }]);
+    let ticks = 0, all = '';
+    const timer = setInterval(() => {
+      // text 给演示页用：按换行分段，写完就停在那里
+      const piece = text ? text.slice(ticks * chunk, (ticks + 1) * chunk) : LOREM.repeat(2).slice((ticks * chunk) % LOREM.length, ((ticks * chunk) % LOREM.length) + chunk);
+      all += piece;
+      ticks += 1;
+      if (text ? piece.includes('\n') : ticks % 26 === 0) { texts.push(node.data); p = el('p', {}, ''); node = document.createTextNode(''); p.append(node); msg.append(p); }
+      node.appendData(piece);
+      s.scroller.scrollTop = 1e9;
+      if (ticks % 2 === 0) push({}, [{ itemId: 'assistant-' + turnId, observedAt: Date.now(), turnScope: { turnItemId: itemId }, body: { kind: 'message', role: 'assistant', text: all } }]);
+    }, 50);
+    stream = { s, timer, push, itemId, turnId, protocol };
+  };
+  // 正文停住但仍在运行（等待工具结果等）
+  mock.pauseText = () => clearInterval(stream?.timer);
+  mock.stopStream = () => {
+    if (!stream) return;
+    clearInterval(stream.timer);
+    stream.s.working = false;
+    stream.s.used += 1200;
+    stream.push({ working: false }, [{ itemId: stream.itemId, body: { kind: 'turn', turnId: stream.turnId, state: 'completed' } }]);
+    syncSession(stream.s);
+    stream = null;
+  };
+  // ---- 连续滚动：每帧推进固定距离，到头折返 ----
+  let scrollRaf = 0;
+  mock.startScroll = (step = 36) => {
+    const box = sessions[mock.active].scroller;
+    let dir = -1;
+    const tick = () => {
+      scrollRaf = requestAnimationFrame(tick);
+      box.scrollTop += dir * step;
+      if (box.scrollTop <= 0) dir = 1;
+      else if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) dir = -1;
+    };
+    tick();
+  };
+  mock.stopScroll = () => { cancelAnimationFrame(scrollRaf); };
+
+  window.api = {
+    runtime: {
+      subscribe: async ({ method, params: p }, cb) => {
+        if (method === 'agentSession.subscribeStatus') { statusSubs.add(cb); return { unsubscribe: () => statusSubs.delete(cb) }; }
+        const set = sessionSubs.get(p.sessionId) || new Set();
+        sessionSubs.set(p.sessionId, set.add(cb));
+        return { unsubscribe: () => set.delete(cb) };
+      },
+    },
+    claudeAccounts: { list: async () => ({ accounts: [{ id: 'acc-1', email: 'demo@example.invalid' }], activeAccountId: null }), onSelectedElsewhere: (cb) => { mock.fireAccountChange = cb; return () => {}; } },
+  };
+  mock.subCount = () => ({ status: statusSubs.size, session: [...sessionSubs.values()].reduce((n, x) => n + x.size, 0) });
+  mock.pushStatus = (payload) => { for (const cb of statusSubs) cb({ result: { sessions: [payload] } }); };
+  // 由守护进程提供真实绑定时（daemon-cost.mjs）不放假绑定
+  if (!params.has('daemon')) {
+  window.__orcaPrismSaveConfig = (json) => { mock.calls.save += 1; mock.savedConfig = json; };
+  window.__orcaPrismSavePatch = (json) => {
+    const { id, patch } = JSON.parse(json);
+    mock.calls.save += 1;
+    mock.savedConfig = JSON.stringify({ ...JSON.parse(mock.savedConfig || '{}'), ...patch });
+    window.__orcaPrismConfigAck(id, null);
+  };
+  window.__orcaPrismSyncCloudSessions = () => {};
+  window.__orcaPrismRefreshQuota = () => {};
+  window.__orcaPrismCheckConnectivity = () => {};
+  }
+  mock.switchTo(0);
+})();
+</script>
+</body>
+</html>

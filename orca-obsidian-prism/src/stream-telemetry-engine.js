@@ -17,6 +17,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
+  const { tr } = globalThis.__orcaPrismI18n;
 
   const DEFAULT_PAUSE_GAP_MS = 1500;
   const DEFAULT_MAX_SESSIONS = 32;
@@ -42,7 +43,7 @@
     if (!m) return '';
     if (/\b(?:gpt|codex|o1|o3|o4)\b/.test(m)) return 'codex';
     if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(m)) return 'claude';
-    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(m)) return 'agy';
+    if (/\b(?:gemini|neon|carbon|hydrogen|helium|argon|orchestrator)\b/.test(m)) return 'agy';
     return '';
   }
 
@@ -87,6 +88,20 @@
       }
     }
     return cur;
+  }
+
+  // turnScope 引用生命周期 itemId，完成帧引用原始 turnId；两者必须共用同一个状态机键。
+  // 只解码 itemId 的外层编码一次，保留原始 turnId 内部的 %3A 等内容。
+  function normalizeTurnId(value) {
+    const id = String(value || '').trim();
+    const match = /^legacy:[^:]+:[^:]+:(turn-lifecycle(?:%3a|:).+)$/i.exec(id);
+    if (!match) return id;
+    try {
+      const lifecycle = match[1].startsWith('turn-lifecycle:') ? match[1] : decodeURIComponent(match[1]);
+      return lifecycle.slice('turn-lifecycle:'.length);
+    } catch {
+      return id;
+    }
   }
 
   /**
@@ -333,11 +348,11 @@
   function formatStreamSourceLabel(metrics, hasCloudFallback = false) {
     const src = metrics?.source || 'idle';
     if (src === 'protocol') {
-      return metrics?.exactTokens ? '协议直采 · 本会话' : '协议直采 (估算)';
+      return metrics?.exactTokens ? tr('协议直采 · 本会话') : tr('协议直采 (估算)');
     }
-    if (src === 'dom-observer') return '实时观测 (估算)';
-    if (hasCloudFallback) return '云端均值';
-    return '待机';
+    if (src === 'dom-observer') return tr('实时观测 (估算)');
+    if (hasCloudFallback) return tr('云端均值');
+    return tr('待机');
   }
 
   /**
@@ -392,7 +407,7 @@
     }
 
     function canonicalTurnUsageKey(turnId, fallback = '') {
-      const t = String(turnId || '').trim();
+      const t = normalizeTurnId(turnId);
       if (t) return `turn:${t}`;
       return String(fallback || '');
     }
@@ -426,6 +441,7 @@
           agent: '',
           model: '',
           status: '',
+          statusStartedAtMs: 0,
           protocolConnected: false,
           knownItemLengths: new Map(),
           seenTurnIds: new Set(),
@@ -551,7 +567,7 @@
     }
 
     function startNewTurn(bucket, { mode, turnId = '', startedAtMs, hostStartedAtMs = 0, seededFromRunningSnapshot = false }) {
-      const nextTurnId = String(turnId || '').trim();
+      const nextTurnId = normalizeTurnId(turnId);
       // 新轮次开启时，将此前尚未显式封口的旧 turnId 立即隐式封口，防止旧轮迟到正文顶掉新轮
       const prev = bucket.currentTurn;
       if (prev && !prev.finalized && prev.turnId && (!nextTurnId || prev.turnId !== nextTurnId)) {
@@ -729,7 +745,7 @@
     }
 
     function finalizeTurn(bucket, nowMs, rawUsageContainer = null, turnId = '', hostTs = 0, { cancelled = false } = {}) {
-      const evtTurnId = String(turnId || '').trim();
+      const evtTurnId = normalizeTurnId(turnId);
       const turn = bucket.currentTurn;
       const parsedUsage = rawUsageContainer ? extractProtocolUsage(rawUsageContainer, bucket.agent || bucket.providerKey) : null;
       if (rawUsageContainer && parsedUsage && (!evtTurnId || !turn || turn.finalized || !turn.turnId || turn.turnId === evtTurnId)) {
@@ -831,7 +847,7 @@
     }
 
     function ensureProtocolTurn(bucket, { turnId = '', nowMs, hostTs = 0, preferAnchor = true } = {}) {
-      const tId = String(turnId || '').trim();
+      const tId = normalizeTurnId(turnId);
       // 已封口/取消的 turnId 严禁被回放或迟到分片重新打开
       if (tId && bucket.closedTurnIds.has(tId)) return null;
 
@@ -911,7 +927,7 @@
 
       const itemId = String(item.itemId || '');
       const itemTs = Number(item.observedAt) || Number(hostNow) || 0;
-      const itemTurnId = String(body?.turnId || item.turnScope?.turnItemId || '').trim();
+      const itemTurnId = normalizeTurnId(body?.turnId || item.turnScope?.turnItemId);
       // 严禁异 provider 的快照或批次条目向当前显式 provider 桶写入任何基线、封口或 KV usage
       if (isForeignEncodedProvider(bucket, itemId, body?.turnId, item.turnScope?.turnItemId)) {
         return 'foreign';
@@ -939,11 +955,18 @@
           const txt = extractVisibleTextFromMessageBody(body);
           if (itemId) bucket.knownItemLengths.set(itemId, txt.length);
         } else if (kind === 'turn' && body.turnId) {
-          const tId = String(body.turnId).trim();
+          const tId = normalizeTurnId(body.turnId);
           const st = String(body.state || '').toLowerCase();
           bucket.seenTurnIds.add(tId);
           if (st === 'completed' || st === 'failed' || st === 'canceled' || st === 'cancelled') {
-            bucket.closedTurnIds.add(tId);
+            const turn = bucket.currentTurn;
+            if (turn && !turn.finalized && turn.turnId && turn.turnId === tId) {
+              finalizeTurn(bucket, nowMs, body.contextUsage || body.usage || null, tId, itemTs, {
+                cancelled: isCancelledOutcome(body),
+              });
+            } else {
+              bucket.closedTurnIds.add(tId);
+            }
           }
           if (body.contextUsage) {
             ingestContextSnapshot(bucket, body.contextUsage, nowMs);
@@ -959,7 +982,7 @@
 
       // 增量 batch 实时事件
       if (kind === 'turn') {
-        const tId = String(body.turnId || itemId).trim();
+        const tId = normalizeTurnId(body.turnId || itemId);
         const state = String(body.state || '').toLowerCase();
         const reqAt = Number(body.requestedAt) || Number(body.startedAt) || itemTs;
         if (state === 'running') {
@@ -977,7 +1000,7 @@
         const txt = extractVisibleTextFromMessageBody(body);
         if (itemId) bucket.knownItemLengths.set(itemId, txt.length);
         if (!isKnown) {
-          const scopeTurnId = String(item.turnScope?.turnItemId || '').trim();
+          const scopeTurnId = normalizeTurnId(item.turnScope?.turnItemId);
           if (scopeTurnId && bucket.closedTurnIds.has(scopeTurnId)) return;
           const anchorLocal =
             bucket.pendingUserSubmitMs > 0 && nowMs - bucket.pendingUserSubmitMs < 5_000
@@ -1058,6 +1081,16 @@
         const latestTurnForeign = latestTurn
           ? isForeignEncodedProvider(bucket, latestTurn.itemId, latestTurn.turn?.turnId)
           : false;
+        // 重订阅可只收到已完成快照；必须先结单，再建立历史去重基线。
+        if (latestTurn?.turn && !latestTurnForeign && latestTurn.replay !== true && latestTurn.turn.replay !== true) {
+          const t = latestTurn.turn;
+          const state = String(t.state || '').toLowerCase();
+          if (page.working === false || ['completed', 'failed', 'canceled', 'cancelled'].includes(state)) {
+            finalizeTurn(bucket, nowMs, t.contextUsage || page.contextUsage || null, t.turnId || latestTurn.itemId, hostNow, {
+              cancelled: isCancelledOutcome(t),
+            });
+          }
+        }
         // 历史快照严禁覆盖已有 providerSessionId（仅在尚未得知 providerSessionId 时补充）
         if (!latestTurnForeign) {
           hydrateProviderIdFromStructured(bucket, null, { allowOverwriteImplicit: false }, latestTurn?.itemId, latestTurn?.turn?.turnId);
@@ -1068,7 +1101,7 @@
         }
         if (latestTurn?.turn && !latestTurnForeign) {
           const t = latestTurn.turn;
-          const tId = String(t.turnId || '').trim();
+          const tId = normalizeTurnId(t.turnId);
           const st = String(t.state || '').toLowerCase();
           if (tId && (st === 'completed' || st === 'failed' || st === 'canceled' || st === 'cancelled')) {
             bucket.closedTurnIds.add(tId);
@@ -1155,11 +1188,11 @@
         if (latestTurn?.turn) {
           const t = latestTurn.turn;
           const state = String(t.state || '').toLowerCase();
-          const tId = String(t.turnId || latestTurn.itemId || '').trim();
+          const tId = normalizeTurnId(t.turnId || latestTurn.itemId);
           const reqAt = Number(t.requestedAt) || Number(t.startedAt) || hostNow;
           if (state === 'running' && payload.working === true) {
             ensureProtocolTurn(bucket, { turnId: tId, nowMs, hostTs: reqAt, preferAnchor: true });
-          } else if (state === 'completed' || state === 'failed' || state === 'canceled' || state === 'cancelled') {
+          } else if (payload.working === false || state === 'completed' || state === 'failed' || state === 'canceled' || state === 'cancelled') {
             finalizeTurn(bucket, nowMs, t.contextUsage || payload.contextUsage || null, tId, hostNow, {
               cancelled: isCancelledOutcome(t),
             });
@@ -1191,16 +1224,17 @@
       }
 
       const evtTs = Number(payload.timestamp || payload.observedAt) || 0;
-      const evtTurnId = String(payload.turnId || payload.turn_id || '').trim();
+      const rawTurnId = String(payload.turnId || payload.turn_id || '').trim();
+      const evtTurnId = normalizeTurnId(rawTurnId);
       const explicitFlatProvider = payload.providerSession || payload.providerSessionId || payload.provider_session_id;
-      if (!explicitFlatProvider && isForeignEncodedProvider(bucket, evtTurnId)) {
+      if (!explicitFlatProvider && isForeignEncodedProvider(bucket, rawTurnId)) {
         return getSessionMetrics(sessionId);
       }
       hydrateProviderIdFromStructured(
         bucket,
         explicitFlatProvider,
         { allowOverwriteImplicit: false },
-        evtTurnId
+        rawTurnId
       );
 
       if (type === 'turn_start' || type === 'turn.open' || type === 'input.accepted' || type === 'user_message' || type === 'prompt_submitted') {
@@ -1418,7 +1452,21 @@
       }
       if (typeof meta.agent === 'string' && meta.agent) bucket.agent = meta.agent;
       if (typeof meta.model === 'string' && meta.model) bucket.model = meta.model;
+      const prevStatus = bucket.status;
+      const prevStatusAtMs = bucket.statusStartedAtMs;
+      const statusAtMs = nonNeg(typeof meta.statusStartedAt === 'number' ? meta.statusStartedAt : Date.parse(meta.statusStartedAt));
       if (typeof meta.status === 'string') bucket.status = meta.status;
+      if (typeof meta.status === 'string' || meta.statusStartedAt !== undefined) bucket.statusStartedAtMs = statusAtMs;
+      const turn = bucket.currentTurn;
+      // 全量状态广播可能仍携带新轮开始前的 idle，不能据此封口新轮。
+      const staleIdle = statusAtMs > 0 && (
+        (turn?.hostStartedAtMs > 0 && statusAtMs < turn.hostStartedAtMs) ||
+        (meta.working !== false && prevStatus === 'idle' && statusAtMs === prevStatusAtMs)
+      );
+      // 官方会话状态独立于正文/usage 流；缺失完成帧时仍可确定结单，不伪造精确 usage。
+      if (meta.working === false || (meta.status === 'idle' && !staleIdle)) {
+        finalizeTurn(bucket, nowMs, null, bucket.currentTurn?.turnId || '');
+      }
       return bucket;
     }
 
@@ -1503,6 +1551,27 @@
       };
     }
 
+    /** 本轮是否正由协议流计量：此时 DOM 观察结果会被忽略，调用方可以省掉整段正文测量 */
+    function isProtocolTracking(sessionId) {
+      const turn = sessions.get(String(sessionId || '').trim())?.currentTurn;
+      return Boolean(turn && !turn.finalized && turn.mode === 'protocol');
+    }
+
+    /** DOM 兜底计量已经进入连续计时：此后降低采样频率不影响速率；首段正文与停顿后的第一段不计时长，必须及时采样 */
+    function isDomStreaming(sessionId, nowMs = Date.now()) {
+      const turn = sessions.get(String(sessionId || '').trim())?.currentTurn;
+      return Boolean(
+        turn && !turn.finalized && turn.mode === 'dom-observer' && turn.activeVisibleStartMs && !turn.isPaused &&
+          nowMs - turn.lastVisibleChunkMs <= pauseGapMs
+      );
+    }
+
+    /** 仅刷新最近使用时间，防止当前会话在长时间无变化时被淘汰 */
+    function touch(sessionId, nowMs = Date.now()) {
+      const bucket = sessions.get(String(sessionId || '').trim());
+      if (bucket) bucket.lastTouchedMs = nowMs;
+    }
+
     function resetMetrics(sessionId) {
       if (!sessionId) return;
       const bucket = sessions.get(String(sessionId).trim());
@@ -1533,6 +1602,9 @@
       notifyUserSubmit,
       updateSessionMeta,
       getSessionMetrics,
+      isProtocolTracking,
+      isDomStreaming,
+      touch,
       resetMetrics,
       resetSession,
       clearAll,

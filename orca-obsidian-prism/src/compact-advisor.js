@@ -13,6 +13,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
+  const { tr } = globalThis.__orcaPrismI18n;
 
   const SNOOZE_STEP_TOKENS = 100_000;
   const HOT_CACHE_THRESHOLD = 90;
@@ -50,7 +51,7 @@
       }
       return 200_000;
     }
-    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(model) || ag.includes('antigravity') || ag === 'agy') {
+    if (/\b(?:gemini|neon|carbon|hydrogen|helium|argon|orchestrator)\b/.test(model) || ag.includes('antigravity') || ag === 'agy') {
       return 1_000_000;
     }
     return 200_000;
@@ -71,7 +72,7 @@
 
     const isClaudeModel = /\b(?:claude|opus|sonnet|haiku|fable)\b/.test(model);
     const isCodexModel = /\b(?:codex|gpt|o1|o3|o4)\b/.test(model);
-    const isGeminiModel = /\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(model);
+    const isGeminiModel = /\b(?:gemini|neon|carbon|hydrogen|helium|argon|orchestrator)\b/.test(model);
 
     if (isClaudeModel || (!isCodexModel && !isGeminiModel && ag.includes('claude'))) {
       if (limit === 0 && !ag.includes('antigravity') && ag !== 'agy' && /\bopus\b/.test(model)) {
@@ -180,7 +181,7 @@
     const thresholds = resolveCompactThresholds({ modelRaw, modelName, agent, maxTokens });
     const used = Math.max(0, Number(usedTokens) || 0);
     const remainingToAuto = thresholds.autoLine - used;
-    const refLabel = `距自动压缩 (${thresholds.label})`;
+    const refLabel = tr('距自动压缩 ({0})', thresholds.label);
 
     if (!enabled) {
       return {
@@ -221,10 +222,10 @@
         pillTone: 'normal',
         refTone: 'ok',
         refLabel,
-        refValue: `还剩 ${formatCompactTokens(thresholds.autoLine)}`,
+        refValue: tr('还剩 {0}', formatCompactTokens(thresholds.autoLine)),
         bannerTitle: '',
         bannerText: '',
-        pillTooltip: `距自动压缩 (${thresholds.label}) 还剩 ${formatCompactTokens(thresholds.autoLine)}`,
+        pillTooltip: tr('距自动压缩 ({0}) 还剩 {1}', thresholds.label, formatCompactTokens(thresholds.autoLine)),
       };
     }
 
@@ -245,23 +246,23 @@
     const refTone = rawLevel;
 
     const refValue =
-      remainingToAuto > 0 ? `还剩 ${formatCompactTokens(remainingToAuto)}` : '已触及红线';
+      remainingToAuto > 0 ? tr('还剩 {0}', formatCompactTokens(remainingToAuto)) : tr('已触及红线');
 
     let bannerTitle = '';
     let bannerText = '';
     if (showBanner) {
       if (effectiveLevel === 'urgent') {
-        bannerTitle = '即将触发自动压缩';
+        bannerTitle = tr('即将触发自动压缩');
         bannerText =
           remainingToAuto > 0
-            ? `距自动压缩（${thresholds.label}）仅剩 ${formatCompactTokens(remainingToAuto)}，建议立即 /compact`
-            : `已接近或超过自动压缩线（${thresholds.label}），建议立即 /compact`;
+            ? tr('距自动压缩（{0}）仅剩 {1}，建议立即 /compact', thresholds.label, formatCompactTokens(remainingToAuto))
+            : tr('已接近或超过自动压缩线（{0}），建议立即 /compact', thresholds.label);
       } else if (hotCache) {
-        bannerTitle = '上下文偏高 · 热缓存保护';
-        bannerText = `缓存仍热（${Number(cacheHitPct).toFixed(1)}%），建议当前子任务完成后再 /compact`;
+        bannerTitle = tr('上下文偏高 · 热缓存保护');
+        bannerText = tr('缓存仍热（{0}%），建议当前子任务完成后再 /compact', Number(cacheHitPct).toFixed(1));
       } else {
-        bannerTitle = '可择机整理上下文';
-        bannerText = `距自动压缩（${thresholds.label}）还剩 ${formatCompactTokens(remainingToAuto)}，空闲时可主动 /compact`;
+        bannerTitle = tr('可择机整理上下文');
+        bannerText = tr('距自动压缩（{0}）还剩 {1}，空闲时可主动 /compact', thresholds.label, formatCompactTokens(remainingToAuto));
       }
     }
 
@@ -298,12 +299,12 @@
   function decideCompactFillAction(existingDraftText) {
     const trimmed = String(existingDraftText || '').replace(/\u200B/g, '').trim();
     if (!trimmed) {
-      return { action: 'insert', text: '/compact', toast: '已填入 /compact' };
+      return { action: 'insert', text: '/compact', toast: tr('已填入 /compact') };
     }
     if (trimmed === '/compact') {
-      return { action: 'focus-only', text: '/compact', toast: '已就绪 /compact' };
+      return { action: 'focus-only', text: '/compact', toast: tr('已就绪 /compact') };
     }
-    return { action: 'copy', text: '/compact', toast: '已复制 /compact' };
+    return { action: 'copy', text: '/compact', toast: tr('已复制 /compact') };
   }
 
   return {

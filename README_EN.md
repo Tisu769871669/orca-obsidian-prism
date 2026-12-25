@@ -1,148 +1,111 @@
-# Orca Obsidian Prism (Unofficial Community Port for Orca)
+# Orca Obsidian Prism
 
 [简体中文](./README.md) | **English**
 
-[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](./LICENSE)
-[![Upstream: RMvdesi/obsidian-prism](https://img.shields.io/badge/Upstream-RMvdesi%2Fobsidian--prism-8b5cf6.svg)](https://github.com/RMvdesi/obsidian-prism)
-[![Target: stablyai/orca](https://img.shields.io/badge/Target-stablyai%2Forca%20(MIT)-0ea5e9.svg)](https://github.com/stablyai/orca)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.0.0-22c55e.svg)](https://nodejs.org/)
+A new look for the [Orca](https://github.com/stablyai/orca) desktop app. The bottom of the chat becomes a dawn horizon, Send is the star on it, and quota, speed and context sit right beside the message box. It never edits Orca's files, and you can switch it off or uninstall it at any time.
 
-> **Non-Affiliation & Non-Endorsement Disclaimer**
->
-> This repository is an **unofficial community port** adapting **[Obsidian Prism (`RMvdesi/obsidian-prism`)](https://github.com/RMvdesi/obsidian-prism)** for the **[Orca (`stablyai/orca`)](https://github.com/stablyai/orca)** desktop application, released under **GNU General Public License v3.0 only (`GPL-3.0-only`)**.
->
-> This project is **not** affiliated with, authorized by, or endorsed by **RMvdesi / Obsidian Prism** or **Stably AI / Orca**. All upstream optical, physics, and WebGL2 rendering modules in `vendor/` are preserved verbatim with full copyright and license attribution (see [NOTICE](./NOTICE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
+![Typing, sending, streaming and dragging the effort slider](./docs/images/horizon-en.webp)
 
----
+> An unofficial community port of [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) by RMvdesi. Not affiliated with or endorsed by RMvdesi or Stably AI / Orca. Licensed under GPL-3.0-only.
 
-## Visual Preview
+Prism speaks English and Chinese. It follows Orca's language, or you can pick one in the panel.
 
-| Obsidian Dark | Warm Charcoal | Daylight / Alabaster |
-| :---: | :---: | :---: |
-| ![Obsidian Dark](./obsidian-prism-themes/images/prism-aura-obsidian.png) | ![Warm Charcoal](./obsidian-prism-themes/images/prism-aura-warm.png) | ![Daylight Crystal](./obsidian-prism-themes/images/prism-aura-light.png) |
+## What it looks like
 
----
+| Horizon (default), dark | Horizon, light |
+| :---: | :---: |
+| ![Horizon dark](./docs/images/horizon-dark-en.webp) | ![Horizon light](./docs/images/horizon-light-en.webp) |
+| **Effort slider** | **Quota panel** |
+| ![Effort slider](./docs/images/effort-en.webp) | ![Quota panel](./docs/images/quota-en.webp) |
 
-## Packages Included
+If you prefer glows and a prismatic border, switch **Look** to Classic in the panel:
 
-This repository ships two companion packages that can be used together or independently:
+![Classic look](./docs/images/classic-dark-en.webp)
 
-| Directory | Role | Highlights |
-| :--- | :--- | :--- |
-| [`orca-obsidian-prism/`](./orca-obsidian-prism) | **Zero-Invasion CDP Optical UI & Motion Suite** | Injects the Obsidian Prism optical UI, WebGL2 shaders, periodic model picker, effort slider, physical vial, and pixel mascots into Orca via local Chrome DevTools Protocol (CDP), with a live control panel and 100% reversible uninstallation. |
-| [`obsidian-prism-themes/`](./obsidian-prism-themes) | **Native Orca Theme Plugin (Manifest v2)** | 6 full 79-token Orca UI themes and matching 16-color terminal themes derived from upstream Obsidian Prism color tokens (Obsidian Dark, Warm Charcoal, Titanium Dark, Daylight Crystal, Warm Alabaster, Titanium Nebula). |
+The settings panel:
 
----
+<img src="./docs/images/panel-en.webp" width="520" alt="Settings panel">
 
-## Key Features
+All images come from the [demo page](./docs/demo). It runs this repository's real code with made-up chats, projects and quota numbers.
 
-### 1. Optical Surfaces & Live Control Panel
-- **6 Optical Surfaces × 4 Accent Tones**: Automatically follows the active Orca theme or overrides it with any of the 6 Obsidian Prism optical surfaces, accent tones, 3 corner curvature presets, and 4 ambient glow levels.
-- **Titlebar Control Popover & Clean Config Separation (`v2.6.1+`)**: Live toggles persist to a git-ignored `orca-obsidian-prism/user-config.state.json`, keeping the factory [`orca-obsidian-prism/config.json`](./orca-obsidian-prism/config.json) template untouched; toggling the master switch off immediately tears down all injected DOM and styles cleanly.
+## What it does
 
-### 2. Verbatim Upstream Physics, Optics & WebGL2 Engines (`vendor/`)
-- **2D & 3D Periodic Model Picker**: 2D flat periodic table and 3D WebGL2 PBR mechanical keyboard selector with OLED sub-display and switch audio feedback.
-- **Starfield Reasoning Effort Slider & WebGL2 Crystal Bar (`v2.7.1` Capsule Support)**: 22-particle physics effort rail and Voronoi-faceted refracting crystal bar, adapted for Orca's newer model dropdown capsule effort slider while preserving native Ultracode and quick-action toggles.
-- **Conversation Optics & Stream Choreography**: GPU Canvas prism rim lighting around the composer, horizon breathing aura, character matrix ripples, smooth stream text reveal, and FastDOM smooth caret.
-- **Pixel Mascots & Habitat Lighting**: Four-species pixel mascot stage (crab, whale, cat, dragon) with dynamic habitat props docked to the composer, workspace footer, or bottom-right corner.
-- **Physical Liquid Vial & Telemetry Strip**: WebGL2/Canvas shallow-water vial displaying context utilization, per-session KV cache hit rate, precision TPS / TTFT, and Compact advisor alerts.
+- **Two looks.** Horizon is calm and light on the GPU; Classic has glows, ripples and a flowing border. Both follow Orca's light or dark theme, or a palette you pick.
+- **Readouts within reach.** Remaining quota, generation speed, cache hits and context use. Click one for details.
+- **Effort slider.** Drag to choose a level. There is also a periodic-table model picker.
+- **Pixel pets.** A crab, cat, orca and dragon stand above the message box, or stay hidden.
+- **One master switch.** Turn it off and Orca looks untouched again.
+- **English and Chinese.** Auto follows Orca; a manual choice applies at once.
 
-### 3. Orca-Specific Adaptation, Multi-Pool Routing & Security Boundaries (`v2.5.7` → `v2.7.1`)
-- **Plan A Precision Stream Telemetry & Session-Isolated KV Cache**: Tracks accurate Time-to-First-Token (TTFT) and throughput (TPS) isolated per `conversationKey` scope across session and model switches; read-only incremental scanner for local Antigravity / Codex / Claude (including Orca-managed `claude-profiles`) JSONL transcripts with `cacheRead` / `cacheCreation` breakdown (never touches or locks Orca's SQLite database), ensuring fresh 0-turn sessions never inherit stale averages.
-- **Zero-Crosstalk Multi-Provider Pool Routing (`v2.6.0` / `v2.7.0`)**: Deterministic routing across Gemini (AGY), Claude (AGY shared pool), Codex, official **Claude Code Pro (`cc-pro`)**, and optional **Magpie multi-provider quota pools** (both window-based and balance/7-day cost pools).
-- **Optional Read-Only CC Pro Quota (Strict Fail-Closed)**: Discovers local Orca-managed `claude-profiles` credentials and queries only when an explicit proxy (`ccProProxyUrl` / `ORCA_PRISM_CC_PRO_PROXY` / profile `settings.json`) is configured via `http(s)` CONNECT or `socks5h://`, never falling back to direct unproxied calls and never exposing `ccProProxyUrl` to the renderer process.
-- **Strict Non-Invasive Guarantees**:
-  - **Never modifies** any Orca binary or `app.asar` archive;
-  - **Never stores, logs, injects into the renderer, or transmits** API keys, cookies, tokens, or proxy credentials to any third party (optional local CC Pro quota checks read the local Claude OAuth token in memory solely to query the official `api.anthropic.com/api/oauth/usage` endpoint when an explicit proxy is configured; logs and error summaries are automatically redacted);
-  - Runs in **local-only mode by default** with zero hardcoded private servers or unconfigured outbound calls;
-  - Installation only appends `--remote-debugging-port=0` to local Orca shortcuts while backing up original arguments for 100% lossless restoration on uninstall.
+See [Features](./docs/features.md) (Chinese) for the details.
 
----
+## Install
 
-## Requirements
+You need Orca desktop 1.4.258 or later, [Node.js](https://nodejs.org/) 22 or later, and Git. There are no other dependencies, so no `npm install`.
 
-- **Orca Desktop App**: `>= 1.4.246` (Electron)
-- **Node.js**: `>= 22.0.0` (zero external npm dependencies; pure native ESM)
-- **Operating System**:
-  - **Windows (Full Support)**: Automated shortcut patching, silent logon daemon startup script (`.vbs`), and full rollback uninstaller.
-  - **macOS / Linux**: Launch Orca manually with `--remote-debugging-port=0`, then run `npm run daemon` or `npm run inject` inside `orca-obsidian-prism/`.
-
----
-
-## Quick Start
-
-### 1. Install the Optical UI & Motion Suite (`orca-obsidian-prism/`)
+### Windows
 
 ```bash
 git clone https://github.com/Tisu769871669/orca-obsidian-prism.git
 cd orca-obsidian-prism/orca-obsidian-prism
-
-# 1. Install (adds --remote-debugging-port=0 to Orca shortcuts, sets up silent startup, and starts daemon)
 npm run install:skin
-
-# Optional: skip Windows logon startup script
-# node ./install.mjs --no-startup
-
-# 2. Restart Orca so the local CDP debugging port becomes active
-npm run restart:orca
 ```
 
-Other scripts:
+Let any running work in Orca finish, quit Orca completely, then open it from its desktop or taskbar shortcut. When a **Prism** button appears at the top right a few seconds later, you are done.
+
+The installer does three things: it adds `--remote-debugging-port=0` to Orca's shortcuts (backing up the original arguments), adds a startup script, and starts a background process. To skip the startup script, run `node ./install.mjs --no-startup` instead.
+
+### macOS / Linux
+
+Use the same commands. Shortcuts are left alone and nothing runs at startup, so quit Orca completely and open it with the flag yourself:
 
 ```bash
-# One-shot injection without staying resident
-npm run inject
+open -a Orca --args --remote-debugging-port=0        # macOS
+orca-ide --remote-debugging-port=0                   # Linux
+```
 
-# Run daemon directly
-npm run daemon
+After a reboot, run `npm run install:skin` again to start the background process.
 
-# Cleanly uninstall (stops daemon, tears down injected UI, removes startup script, restores shortcuts)
+### Nothing showed up?
+
+Run `npm run check:orca` while Orca is open. It only reads, and it reports which step failed.
+
+## Settings
+
+Click the **Prism** button at the top right. Changes apply at once and are saved to `orca-obsidian-prism/user-config.state.json`, which Git ignores and updates never touch.
+
+To connect your own quota endpoint or set a proxy for official quota checks, see [Optional configuration](./docs/configuration.md) (Chinese).
+
+## Update
+
+```bash
+git pull
+npm run install:skin
+```
+
+Your settings are kept. See the [changelog](./CHANGELOG.md#english) for what changed.
+
+## Uninstall
+
+```bash
 npm run uninstall:skin
 ```
 
-### 2. Install the Native Orca Theme Pack (`obsidian-prism-themes/`)
+This stops the background process, restores open windows, removes the startup script and puts the shortcuts back. Then delete the folder. Uninstall before you delete it, because the original shortcut arguments are stored inside.
 
-Copy [`obsidian-prism-themes/`](./obsidian-prism-themes) into your Orca plugins directory (or load it as a local plugin from Orca settings), then pick any `Obsidian Prism` UI and terminal theme in Orca's theme switcher.
+## Safety
 
----
+- Orca's program files and `app.asar` are never modified.
+- By default it only reads data on your computer. No server address is built in, and chats, keys and accounts are never uploaded.
+- It works through Orca's local debugging port. The port is open only on your computer, but **other programs on that computer can connect to it too**. Don't install Prism if that worries you.
+- Official Claude quota checks are off by default. Prism contacts `api.anthropic.com` only after you set a proxy.
 
-## Optional: Self-Hosted Remote Telemetry & Explicit CC Pro Proxy Configuration
+## Just want the colors?
 
-By default, the open-source release operates in **local-only mode** and makes zero requests to private endpoints. Official **Claude Code Pro (`cc-pro`)** quota checks are also strictly **fail-closed** and never connect directly without an explicit proxy.
+[`obsidian-prism-themes/`](./obsidian-prism-themes) is a native Orca theme plugin with 6 interface themes and 6 terminal themes, and it works on its own. In Orca, open **Settings → Plugins**, turn plugins on, install from a folder, choose this directory, then pick a theme in the appearance settings.
 
-If you run your own compatible telemetry / health-check server (optionally serving `quotas.magpie_providers` or `quotas.cc_pro`), or want an explicit proxy for local CC Pro OAuth quota checks, copy [`orca-obsidian-prism/local.config.example.json`](./orca-obsidian-prism/local.config.example.json) to `orca-obsidian-prism/local.config.json` (git-ignored along with `user-config.state.json`) or set environment variables:
+## License and credits
 
-| Field (`local.config.json`) | Environment Variable | Description | Default |
-| :--- | :--- | :--- | :--- |
-| `telemetryEndpoint` | `ORCA_PRISM_TELEMETRY_URL` | Optional remote quota/session telemetry API (`?live=0` / `?live=1`, with optional Magpie pools) | `""` (disabled) |
-| `cloudHealthUrl` | `ORCA_PRISM_CLOUD_HEALTH_URL` | Optional remote health endpoint (e.g. `/health`) | `""` (disabled) |
-| `cloudLabel` | `ORCA_PRISM_CLOUD_LABEL` | Display label for the remote leg in connectivity tooltips | `"云端遥测"` |
-| `ccProProxyUrl` | `ORCA_PRISM_CC_PRO_PROXY` | Optional explicit proxy for CC Pro OAuth quota checks (`http://`, `https://`, `socks5h://`; also honored in `user-config.state.json` or managed `settings.json`, stripped from renderer config) | `""` (direct disabled) |
-| `cloudHostAliases` | `ORCA_PRISM_CLOUD_HOSTS` | Array or comma-separated aliases normalized to the primary cloud host | `[]` |
-| `localHostAliases` | `ORCA_PRISM_LOCAL_HOSTS` | Array or comma-separated aliases normalized to the local host | `[]` |
+Released under [GPL-3.0-only](./LICENSE). The rendering, motion and pet engines come from [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) by **RMvdesi**; `vendor/` holds the original files, unmodified. The MIT projects it builds on and all copyright notices are in [NOTICE](./NOTICE) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md). Font and brand-icon sources are in [licenses/](./orca-obsidian-prism/licenses).
 
----
-
-## Testing & Upstream Synchronization
-
-The project includes 12 zero-dependency unit test suites covering quota parsing, CC Pro explicit proxy & static leak checks, multi-pool routing, telemetry view-model isolation, capsule effort slider bridging, single-flight de-duplication, local-config fallbacks, session-level KV matching & Plan A audits, stream telemetry, shortcut round-trips, compact advice, and upstream `vendor/` API contracts:
-
-```bash
-cd orca-obsidian-prism
-npm test
-```
-
-To audit or synchronize upstream updates from a local clone of `RMvdesi/obsidian-prism` against [`orca-obsidian-prism/upstream-lock.json`](./orca-obsidian-prism/upstream-lock.json):
-
-```bash
-node ./scripts/sync-upstream.mjs --check --upstream-dir <path-to-upstream-repo>
-```
-
----
-
-## License & Upstream Credits
-
-- This repository as a whole is licensed under **GNU General Public License v3.0 only (`GPL-3.0-only`)**. See [`LICENSE`](./LICENSE) for the full text.
-- Deep appreciation to **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** (`RMvdesi` and community contributors) for the original optical UI, motion, and WebGL2 engines, as well as the permissively licensed (MIT) upstream projects absorbed therein (`0DNANCY/agy-claude-style`, `ATtacK030130/antigrative-dashboard`, `LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider`, `yiheng8023/antigravity-chinese`, `wp3171216237/dsh-TUI`, etc.). All original copyright notices, `NOTICE` terms, and MIT license texts are preserved verbatim in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
-- Built to integrate non-invasively with **[stablyai/orca](https://github.com/stablyai/orca)** (MIT License).
-- Any redistribution or derivative work based on this repository must remain open-source under **GPL-3.0-only** and comply with GPL-3.0 Sections 5 & 7 (complete source availability, preserved attribution/notices, prominent modification dates, and non-endorsement).
+If you redistribute or modify this project, GPL-3.0-only applies to you too: publish the corresponding source, keep the copyright and NOTICE files, state your changes, and keep the non-affiliation notice.

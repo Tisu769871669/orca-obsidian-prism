@@ -12,9 +12,9 @@
 
   const clamp = (v, lo, hi) => M.min(hi, M.max(lo, v));
 
+  const ACCENT_MAP = { mono: 5, monochrome: 5, amber: 4, iris: 3, cobalt: 2, warm: 1, claude: 1, alabaster: 1 };
   function resolveCrystalAccentCode(raw) {
-    const k = String(raw || 'default').trim().toLowerCase();
-    return k === 'mono' || k === 'monochrome' ? 5 : k === 'amber' ? 4 : k === 'iris' ? 3 : k === 'cobalt' ? 2 : k === 'warm' || k === 'claude' || k === 'alabaster' ? 1 : 0;
+    return ACCENT_MAP[String(raw || '').trim().toLowerCase()] || 0;
   }
 
   const FALLBACK_SPECTRA = {
@@ -62,31 +62,16 @@
     return wave > 0 ? M.pow(wave, 16) : 0;
   }
 
-  /**
-   * 零分配版本：把 4 路星芒强度写入调用方提供的定长缓冲（渲染循环每帧复用）。
-   */
   function fillGlintIntensities(timeSec, reduceMotion, out) {
-    if (reduceMotion) {
-      for (let i = 0; i < 4; i++) out[i] = REDUCED_GLINT_INTENSITY[i];
-      return out;
-    }
+    if (reduceMotion) { for (let i = 0; i < 4; i++) out[i] = REDUCED_GLINT_INTENSITY[i]; return out; }
     const t = M.max(0, Number(timeSec) || 0);
     for (let i = 0; i < 4; i++) out[i] = glintIntensityAt(GLINT_ANCHORS[i], t);
     return out;
   }
 
-  /**
-   * 评估 4 路异步晶体顶点星芒微闪（避免整条跑马灯式扫描）。
-   * 对外导出版本每次返回全新数组（语义安全，便于测试 deepEqual 比较）；渲染循环使用 fillGlintIntensities。
-   */
   function evaluateDeterministicGlints(timeSec, reduceMotion = false) {
     const t = M.max(0, Number(timeSec) || 0);
-    return GLINT_ANCHORS.map((a, idx) => ({
-      u: a.u,
-      v: a.v,
-      scale: a.scale,
-      intensity: reduceMotion ? REDUCED_GLINT_INTENSITY[idx] : glintIntensityAt(a, t),
-    }));
+    return GLINT_ANCHORS.map((a, idx) => ({ u: a.u, v: a.v, scale: a.scale, intensity: reduceMotion ? REDUCED_GLINT_INTENSITY[idx] : glintIntensityAt(a, t) }));
   }
 
   function createShader(gl, type, src) {
@@ -116,16 +101,16 @@ precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
 
-uniform vec2 u_res;         // CSS 像素尺寸
-uniform float u_dpr;        // 设备像素比（用于 ~0.9px 刀锋棱线的设备级抗锯齿）
+uniform vec2 u_res;
+uniform float u_dpr;
 uniform float u_time;
 uniform float u_dark;
-uniform vec2 u_pointer;     // 相对胶囊中心的 CSS 坐标（y 轴朝上），远距为 (-9999,-9999)
-uniform float u_proximity;  // 0..1，已乘 prismStrength 并经过非对称平滑
+uniform vec2 u_pointer;
+uniform float u_proximity;
 uniform float u_reduce;
-uniform vec4 u_glints;      // 4 路异步星芒强度
-uniform vec4 u_glintU;      // 星芒锚点 u（左原点）
-uniform vec4 u_glintV;      // 星芒锚点 v（上原点）
+uniform vec4 u_glints;
+uniform vec4 u_glintU;
+uniform vec4 u_glintV;
 uniform vec2 u_wake;
 uniform float u_accent;
 uniform float u_ambient;
@@ -706,16 +691,30 @@ void main() {
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver((entries) => {
         for (const entry of entries) {
-          const box = entry.contentRect;
-          cachedW = box.width;
-          cachedH = box.height;
+          if (!entry.target || entry.target === canvas) {
+            const box = entry.contentRect;
+            cachedW = box.width;
+            cachedH = box.height;
+          }
         }
         hasRect = false;
         rectAge = 999; // 布局变化后下一帧校准指针局部坐标
       });
+      const obs = new Set([canvas]);
+      const addObs = (el) => { if (el) obs.add(el); };
+      addObs(canvas.parentElement);
       try {
-        resizeObserver.observe(canvas);
+        if (typeof canvas.closest === 'function') {
+          addObs(canvas.closest('[data-tiling-pane]'));
+          addObs(canvas.closest('[data-testid="conversation-view"]'));
+        }
+        if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+          document.querySelectorAll('[data-testid="sidebar-split"]>div:first-child,[data-testid="aux-pane-split"],.agy-sheet').forEach(addObs);
+        }
       } catch {}
+      for (const el of obs) {
+        try { resizeObserver.observe(el); } catch {}
+      }
     }
     seedSizeFromRect();
 
@@ -751,7 +750,7 @@ void main() {
           pointer: ul('u_pointer'), proximity: ul('u_proximity'), reduce: ul('u_reduce'),
           glints: ul('u_glints'), glintU: ul('u_glintU'), glintV: ul('u_glintV'),
           wake: ul('u_wake'), accent: ul('u_accent'), ambient: ul('u_ambient'),
-          sp0: ul('u_sp0'), sp1: ul('u_sp1'), sp2: ul('u_sp2'), sp3: ul('u_sp3'),
+          sp: [ul('u_sp0'), ul('u_sp1'), ul('u_sp2'), ul('u_sp3')],
         },
       };
     };
@@ -781,10 +780,13 @@ void main() {
       rendererMode = '2d';
     }
 
+    let contextLost = false;
     const onContextLost = (e) => {
+      contextLost = true;
       if (e && typeof e.preventDefault === 'function') e.preventDefault();
     };
     const onContextRestored = () => {
+      contextLost = false;
       if (glState && glState.gl) {
         try {
           glState = initWebGL2(glState.gl);
@@ -802,7 +804,7 @@ void main() {
     // 指针事件时优先复用缓存 rect，避免高频 pointermove 反复触发同步回流
     const syncPointerFromRect = (force = false) => {
       if (pointerClientX < -2000 || pointerClientY < -2000) { pointerLocalX = pointerLocalY = -9999; return; }
-      if (!force && hasRect && rectAge < 0.8) { pointerLocalX = pointerClientX - cachedL; pointerLocalY = pointerClientY - cachedT; return; }
+      if (!force && hasRect && rectAge < 0.35) { pointerLocalX = pointerClientX - cachedL; pointerLocalY = pointerClientY - cachedT; return; }
       rectAge = 0;
       const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
       if (!rect || rect.width < 10) { hasRect = false; pointerLocalX = pointerLocalY = -9999; return; }
@@ -811,37 +813,33 @@ void main() {
       pointerLocalX = pointerClientX - cachedL; pointerLocalY = pointerClientY - cachedT;
     };
 
+    const invalidateGeometry = () => { hasRect = false; rectAge = 999; syncPointerFromRect(true); hasDrawnFrame = false; };
+    const geomWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : null;
+    if (geomWin) try { geomWin.addEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {}
+
     const step = (dtSec = 0.016) => {
+      if (rendererMode === 'webgl2' && (contextLost || Boolean(glState?.gl?.isContextLost?.()))) return false;
       const dt = clamp(Number(dtSec) || 0.016, 0.001, 0.08);
-      if (!reduceMotion) {
-        elapsedTime += dt;
-      }
+      if (!reduceMotion) elapsedTime += dt;
 
       // 无 ResizeObserver 环境才逐帧读取 rect
       if (!resizeObserver) seedSizeFromRect();
-      if (cachedW < 12 || cachedH < 10) {
-        return false;
-      }
+      if (cachedW < 12 || cachedH < 10) return false;
 
       // 指针静止但页面滚动 / 重排时，低频校准局部坐标
       if (pointerClientX > -2000) {
         rectAge += dt;
-        if (rectAge > 1.5) syncPointerFromRect(true);
+        if (rectAge > 0.35) syncPointerFromRect(true);
       }
 
       const st = getState() || {};
-      if (st.reduceMotion !== undefined) {
-        reduceMotion = Boolean(st.reduceMotion);
-      }
+      if (st.reduceMotion !== undefined) reduceMotion = Boolean(st.reduceMotion);
       const isDark = st.isDark !== false;
       const hideLock = Boolean(st.hideLock);
       const fillRatio = hideLock ? clamp(Number(st.fillRatio ?? 1), 0, 1) : -1;
       const fillChanged = M.abs(fillRatio - lastDrawFillRatio) > 0.0008;
-      if (fillChanged && hasDrawnFrame) {
-        fillSettleSec = 0.24;
-      } else if (fillSettleSec > 0) {
-        fillSettleSec = M.max(0, fillSettleSec - dt);
-      }
+      if (fillChanged && hasDrawnFrame) fillSettleSec = 0.24;
+      else if (fillSettleSec > 0) fillSettleSec = M.max(0, fillSettleSec - dt);
       const ambientVal = clamp(Number(st.ambientIntensity ?? 1), 0, 1);
       const prismStrengthVal = clamp(readPrismStrength(st) * ambientVal, 0, 1);
       const accentCode = resolveCrystalAccentCode(st.accentTone ?? st.spectrum ?? 'default');
@@ -860,9 +858,7 @@ void main() {
       } else {
         const tau = targetProximity > currentProximity ? PROXIMITY_ATTACK_SEC : PROXIMITY_RELEASE_SEC;
         currentProximity += (targetProximity - currentProximity) * (1 - M.exp(-dt / tau));
-        if (M.abs(targetProximity - currentProximity) < 0.001) {
-          currentProximity = targetProximity;
-        }
+        if (M.abs(targetProximity - currentProximity) < 0.001) currentProximity = targetProximity;
       }
 
       const maxDpr = readPerfMode() === 'performance' ? 1.0 : 1.5;
@@ -872,12 +868,7 @@ void main() {
 
       const glintMotionOff = reduceMotion || ambientVal <= 0.001;
       fillGlintIntensities(elapsedTime, glintMotionOff, glintBuf);
-      if (ambientVal <= 0.001) {
-        glintBuf[0] = 0;
-        glintBuf[1] = 0;
-        glintBuf[2] = 0;
-        glintBuf[3] = 0;
-      }
+      if (ambientVal <= 0.001) glintBuf.fill(0);
 
       // 光学唤醒：扫光位置（u 空间）与包络，星芒随扫光依次点亮
       let wakeU = 0;
@@ -919,39 +910,10 @@ void main() {
         !glintMotionOff &&
         ((glintVisible && maxGlintDelta > 0.012 && glintAccumSec >= 0.030) || (!glintVisible && wasGlintActive));
       const wakingNow = wakeT >= 0 && wakeAmp > 0.001;
-      const paramsChanged =
-        !hasDrawnFrame ||
-        canvas.width !== targetW ||
-        canvas.height !== targetH ||
-        cssW !== lastDrawW ||
-        cssH !== lastDrawH ||
-        dpr !== lastDrawDpr ||
-        isDark !== lastDrawDark ||
-        accentCode !== lastDrawAccent ||
-        reduceMotion !== lastDrawReduce ||
-        hideLock !== lastDrawHideLock ||
-        fillChanged ||
-        M.abs(ambientVal - lastDrawAmbient) > 0.002 ||
-        M.abs(prismStrengthVal - lastDrawStrength) > 0.002;
-
-      const needsRender =
-        paramsChanged ||
-        proximityActive ||
-        wasProximityActive ||
-        glintDirty ||
-        liquidDirty ||
-        wakingNow ||
-        wasWaking;
-
-      if (!needsRender) {
-        skippedCount += 1;
-        return false;
-      }
-
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
+      const paramsChanged = !hasDrawnFrame || canvas.width !== targetW || canvas.height !== targetH || cssW !== lastDrawW || cssH !== lastDrawH || dpr !== lastDrawDpr || isDark !== lastDrawDark || accentCode !== lastDrawAccent || reduceMotion !== lastDrawReduce || hideLock !== lastDrawHideLock || fillChanged || M.abs(ambientVal - lastDrawAmbient) > 0.002 || M.abs(prismStrengthVal - lastDrawStrength) > 0.002;
+      const needsRender = paramsChanged || proximityActive || wasProximityActive || glintDirty || liquidDirty || wakingNow || wasWaking;
+      if (!needsRender) { skippedCount += 1; return false; }
+      if (canvas.width !== targetW || canvas.height !== targetH) { canvas.width = targetW; canvas.height = targetH; }
 
       if (glState) {
         const { gl, prog, u } = glState;
@@ -979,12 +941,7 @@ void main() {
         gl.uniform1f(u.accent, accentCode);
         gl.uniform1f(u.ambient, ambientVal);
         const spBank = GL_SPECTRA[accentCode] || GL_SPECTRA[0];
-        if (typeof gl.uniform3f === 'function') {
-          gl.uniform3f(u.sp0, spBank[0][0], spBank[0][1], spBank[0][2]);
-          gl.uniform3f(u.sp1, spBank[1][0], spBank[1][1], spBank[1][2]);
-          gl.uniform3f(u.sp2, spBank[2][0], spBank[2][1], spBank[2][2]);
-          gl.uniform3f(u.sp3, spBank[3][0], spBank[3][1], spBank[3][2]);
-        }
+        if (typeof gl.uniform3f === 'function') for (let i = 0; i < 4; i++) gl.uniform3f(u.sp[i], spBank[i][0], spBank[i][1], spBank[i][2]);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else if (ctx2d) {
         ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -995,23 +952,11 @@ void main() {
         if (!hideLock) drawLaserEtchedLock(ctx2d, cssW, cssH, isDark, currentProximity);
       }
 
-      hasDrawnFrame = true;
-      lastDrawW = cssW;
-      lastDrawH = cssH;
-      lastDrawDpr = dpr;
-      lastDrawDark = isDark;
-      lastDrawStrength = prismStrengthVal;
-      lastDrawAccent = accentCode;
-      lastDrawAmbient = ambientVal;
-      lastDrawReduce = reduceMotion;
-      lastDrawHideLock = hideLock;
-      lastDrawFillRatio = fillRatio;
-      wasProximityActive = proximityActive;
-      wasGlintActive = glintVisible;
-      wasLiquidFlow = liquidFlowActive;
-      wasWaking = wakingNow;
-      glintAccumSec = 0;
-      liquidAccumSec = 0;
+      hasDrawnFrame = true; lastDrawW = cssW; lastDrawH = cssH; lastDrawDpr = dpr; lastDrawDark = isDark;
+      lastDrawStrength = prismStrengthVal; lastDrawAccent = accentCode; lastDrawAmbient = ambientVal;
+      lastDrawReduce = reduceMotion; lastDrawHideLock = hideLock; lastDrawFillRatio = fillRatio;
+      wasProximityActive = proximityActive; wasGlintActive = glintVisible; wasLiquidFlow = liquidFlowActive;
+      wasWaking = wakingNow; glintAccumSec = 0; liquidAccumSec = 0;
       for (let i = 0; i < 4; i++) lastDrawnGlint[i] = glintBuf[i];
       drawCount += 1;
       return true;
@@ -1026,24 +971,19 @@ void main() {
     };
 
     return {
-      step,
-      isIdle,
+      step, isIdle,
+      isContextLost: () => contextLost || Boolean(glState?.gl?.isContextLost?.()),
       isMotionHot: () => wakeT >= 0 || fillSettleSec > 0 || currentProximity > 0.001 || targetProximity > 0.001 || wasProximityActive || wasWaking || wasLiquidFlow,
       setReduceMotion(flag) {
         const next = Boolean(flag);
         if (reduceMotion !== next) {
           reduceMotion = next;
-          if (next) {
-            wakeT = -1;
-            currentProximity = 0;
-            targetProximity = 0;
-          }
+          if (next) { wakeT = -1; currentProximity = 0; targetProximity = 0; }
           hasDrawnFrame = false;
         }
       },
-      invalidate() {
-        hasDrawnFrame = false;
-      },
+      invalidate() { hasDrawnFrame = false; },
+      invalidateGeometry,
       setPointerClient(clientX, clientY) {
         pointerClientX = Number.isFinite(clientX) ? clientX : -9999;
         pointerClientY = Number.isFinite(clientY) ? clientY : -9999;
@@ -1051,10 +991,7 @@ void main() {
         syncPointerFromRect();
       },
       /** 光学唤醒：播放一次约 700ms 自左向右的冷白扫光，星芒依次点亮；reduceMotion 时为空操作 */
-      wake() {
-        if (reduceMotion) return;
-        wakeT = 0;
-      },
+      wake() { if (!reduceMotion) wakeT = 0; },
       getDebugState() {
         fillGlintIntensities(elapsedTime, reduceMotion, glintBuf);
         let active = 0;
@@ -1077,12 +1014,8 @@ void main() {
         };
       },
       dispose() {
-        if (resizeObserver) {
-          try {
-            resizeObserver.disconnect();
-          } catch {}
-          resizeObserver = null;
-        }
+        if (geomWin) { try { geomWin.removeEventListener('ag-prism-composer-geom-dirty', invalidateGeometry); } catch {} }
+        if (resizeObserver) { try { resizeObserver.disconnect(); } catch {} resizeObserver = null; }
         if (typeof canvas.removeEventListener === 'function') {
           canvas.removeEventListener('webglcontextlost', onContextLost);
           canvas.removeEventListener('webglcontextrestored', onContextRestored);
@@ -1090,8 +1023,7 @@ void main() {
         if (glState) {
           const { gl, prog, buf } = glState;
           try {
-            gl.deleteProgram(prog);
-            gl.deleteBuffer(buf);
+            gl.deleteProgram(prog); gl.deleteBuffer(buf);
             const ext = gl.getExtension('WEBGL_lose_context');
             if (ext) ext.loseContext();
           } catch {}

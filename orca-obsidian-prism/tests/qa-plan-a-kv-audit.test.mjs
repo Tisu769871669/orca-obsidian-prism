@@ -6,6 +6,7 @@ import {
   normalizeCloudSessions, resolveSessionKv, formatCacheHitDisplay,
   parseAgyTranscriptContent, parseCodexRolloutContent, parseClaudeTranscriptContent,
 } from '../src/session-kv-service.mjs';
+import '../src/i18n.js';
 import '../src/stream-telemetry-engine.js';
 import '../src/compact-advisor.js';
 

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN" data-orca-prism="1">
+<head>
+<meta charset="utf-8"><title>Prism 新外观样图</title>
+<link rel="stylesheet" href="orca-base.css"><link rel="stylesheet" href="looks.css">
+</head>
+<body>
+<div id="sky" aria-hidden="true"></div>
+<div id="win">
+  <header class="bar">
+    <div class="bar-l"><b>Orca</b><i data-i="panel"></i><span class="sp"></span><i data-i="left"></i><i data-i="right" class="off"></i></div>
+    <div class="tabs"><div class="tab on"><span data-m="claude"></span>底栏卡住 <i data-i="x"></i></div><div class="tab"><span data-m="openai"></span>额度页回归</div><i data-i="plus"></i></div>
+    <div class="bar-r"><div class="tab on"><span class="pstar">✦</span>改动</div><div class="tab">文件</div><div class="tab">改动</div><span class="sp"></span><i data-i="min"></i><i data-i="max"></i><i data-i="x"></i></div>
+  </header>
+  <nav class="rail"><i data-i="layers" class="on"></i><i data-i="bell"></i><i data-i="list"></i><i data-i="cal"></i><i data-i="blocks"></i><span class="sp"></span><span class="me">T</span></nav>
+  <aside class="side">
+    <div class="search"><i data-i="search"></i>搜索</div>
+    <h6>机器人<span class="sp"></span><i data-i="plus"></i></h6>
+    <div class="bot"><span class="av" style="--h:28"></span><p><b>代码助手</b><small>底栏那条修好了，在补测试</small></p><em class="run"></em></div>
+    <div class="bot"><span class="av" style="--h:205"></span><p><b>资料员</b><small>整理了 12 条更新</small></p><em>8 分</em></div>
+    <div class="bot"><span class="av" style="--h:265"></span><p><b>审稿</b><small>没有发现新问题</small></p><em>1 时</em></div>
+    <h6>项目<span class="sp"></span><i data-i="plus"></i></h6>
+    <div class="proj"><span class="pj">P</span>prism-desk</div>
+    <div class="wt on"><p>底栏卡住<small><span data-m="claude"></span>正在写测试</small></p><em class="run"></em></div>
+    <div class="wt"><p>额度页回归<small><span data-m="openai"></span>全部通过</small></p><em>12 分</em></div>
+    <div class="wt"><p>弹窗定位<small><span data-m="claude"></span>已合并</small></p><em>昨天</em></div>
+    <div class="proj"><span class="pj b">S</span>star-notes</div>
+    <div class="wt"><p>导出 Markdown<small><span data-m="gemini"></span>等你看一眼</small></p><em>2 天</em></div>
+  </aside>
+  <main class="chat">
+    <div class="scroll"><div class="col">
+      <div class="user">切会话以后，底栏一直停在「生成中」。看一下是哪里没收到结束信号。</div>
+      <div class="worked">用时 1 分 12 秒 <i data-i="chev"></i></div>
+      <p>找到了。切走时旧会话的监听被拆掉，结束事件没人接，状态就留在 <code>live</code>。改成换会话时由引擎自己收尾：</p>
+      <figure class="code"><figcaption>stream-telemetry-engine.js<span class="sp"></span><i data-i="copy"></i></figcaption><pre id="code"></pre></figure>
+      <p>改完试了三种情况，都对：</p>
+      <ul><li>生成到一半切走再切回来，显示的是真实状态</li><li>原会话在后台结束，底栏回到待机</li><li>速率只算这一轮，<strong>不会接着上一轮的数</strong></li></ul>
+      <div class="user">额度会不会串到别的账号？</div>
+      <p class="live">不会。额度按会话所属的账号取，切换时先清空再写入；读不到就显示「待读取」，不会拿<span class="f1">上一个</span><span class="f2">账号的</span><span class="f3">数</span><span class="nib"></span></p>
+    </div></div>
+    <div class="dock">
+      <div class="deco back" aria-hidden="true"></div>
+      <div class="pets" aria-hidden="true"><canvas></canvas></div>
+      <div class="composer">
+        <div class="edge" aria-hidden="true"></div>
+        <div class="input">把这三种情况写进测试<span class="caret"></span></div>
+        <div class="tools">
+          <button class="ib"><i data-i="plus"></i></button><button class="perm"><i data-i="shield"></i>完全访问</button>
+          <span class="sp"></span>
+          <button class="model"><span data-m="claude"></span>Opus 5.6<em>超高</em><i data-i="down"></i></button><button class="ib"><i data-i="mic"></i></button><button class="send" aria-label="发送"></button>
+        </div>
+      </div>
+      <div class="read">
+        <button class="r quota"><span data-m="claude"></span><b>72<u>%</u></b><small>五小时</small><b>58<u>%</u></b><small>每周</small></button>
+        <button class="r speed"><b>62</b><small>tok/s</small></button>
+        <button class="r cache"><b>91<u>%</u></b><small>缓存</small></button>
+        <button class="r ctx"><b>38<u>%</u></b><small>上下文</small></button>
+      </div>
+      <div class="deco front" aria-hidden="true"></div>
+    </div>
+    <div class="menu" hidden></div><div class="pop" hidden></div>
+  </main>
+  <section class="hub"><img alt="改动"></section>
+  <footer class="status"><span><i data-i="branch"></i>main</span><span class="sp"></span><span>2 台机器</span><span><b class="led"></b>已连接</span></footer>
+</div>
+<script src="../orca-obsidian-prism/vendor/dual-mascot-rig.js"></script>
+<script src="marks.js"></script><script src="parts.js"></script><script src="scene.js"></script>
+</body></html>

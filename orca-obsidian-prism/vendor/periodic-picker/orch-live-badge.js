@@ -139,7 +139,7 @@
         var slot = ctx.slotByZ && typeof ctx.slotByZ.get === 'function' ? ctx.slotByZ.get(elP.slotZ) : null;
         return {
           shortLabel: ctx.hostBridge.formatOrchElementCompactBadge(elP.slotZ, slot),
-          miniKey: elP.slotZ === 1 ? 1 : 'orchestrator',
+          miniKey: elP.slotZ === 1 || elP.slotZ === 2 ? elP.slotZ : 'orchestrator',
           liveModel: liveModel,
           slotZ: elP.slotZ,
         };
@@ -247,6 +247,167 @@
       };
     }
 
+    function isOpenMenuNode(el) {
+      if (!el || el.isConnected === false || el.hidden === true) return false;
+      if (typeof el.hasAttribute === 'function' && (el.hasAttribute('hidden') || el.hasAttribute('inert'))) return false;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('data-state') === 'closed') return false;
+      }
+      if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
+      return true;
+    }
+
+    function readScopeKey(btn, opts) {
+      var readCtx = opts && opts.readCtx;
+      var c = btn && typeof readCtx === 'function' ? readCtx(btn, opts.root, opts.doc) : null;
+      var cid = c && c.conversationId ? String(c.conversationId).trim() : '';
+      if (!cid && btn && typeof btn.closest === 'function') {
+        var ce = btn.closest('[data-cascade-id]');
+        if (ce && typeof ce.getAttribute === 'function') cid = String(ce.getAttribute('data-cascade-id') || '').trim();
+      }
+      var setter = (c && (c.unwrappedSetSelectedModel || c.setCurrentModelConfigByLabel)) || null;
+      var pane =
+        btn && typeof btn.closest === 'function'
+          ? btn.closest('[data-tiling-pane],[data-testid="conversation-view"],[data-testid="agent-input-box"]')
+          : null;
+      return { cid: cid, setter: setter, pane: pane, ctx: c };
+    }
+
+    function createTriggerBadgeStore(opts) {
+      var byCid = new Map();
+      var byBtn = typeof WeakMap === 'function' ? new WeakMap() : null;
+      var fallback = { z: null, aux: null };
+
+      function getEntry(btn) {
+        if (!btn) return fallback;
+        var sk = readScopeKey(btn, opts);
+        if (sk.cid) return byCid.get(sk.cid) || null;
+        return (byBtn && byBtn.get(btn)) || null;
+      }
+
+      function ensureEntry(btn) {
+        if (!btn) return fallback;
+        var sk = readScopeKey(btn, opts);
+        if (sk.cid) {
+          var hit = byCid.get(sk.cid);
+          if (!hit) { hit = { z: null, aux: null }; byCid.set(sk.cid, hit); }
+          return hit;
+        }
+        if (byBtn) {
+          var bHit = byBtn.get(btn);
+          if (!bHit) { bHit = { z: null, aux: null }; byBtn.set(btn, bHit); }
+          return bHit;
+        }
+        return fallback;
+      }
+
+      function sameScope(sA, tA, tB) {
+        if (tA === tB) return true;
+        var sB = readScopeKey(tB, opts);
+        if (sA.cid && sB.cid) return sA.cid === sB.cid;
+        if (sA.cid || sB.cid) return Boolean(sA.setter && sB.setter && sA.setter === sB.setter);
+        if (sA.setter && sB.setter) return sA.setter === sB.setter;
+        if (sA.ctx && sB.ctx && sA.ctx.setCurrentModelConfigByLabel && sA.ctx.setCurrentModelConfigByLabel === sB.ctx.setCurrentModelConfigByLabel && !sA.ctx.hasConversationSelector && !sB.ctx.hasConversationSelector) return true;
+        if (sA.pane && sB.pane) return sA.pane === sB.pane;
+        return Boolean(!sA.pane && !sB.pane);
+      }
+
+      return {
+        getZ: function (btn) {
+          var e = getEntry(btn);
+          return e && e.z !== undefined && e.z !== null ? e.z : null;
+        },
+        getAux: function (btn) {
+          var e = getEntry(btn);
+          return (e && e.aux) || null;
+        },
+        set: function (btn, z, aux, allBtns) {
+          var valZ = z !== undefined ? z : null;
+          var valAux = aux || null;
+          var e = ensureEntry(btn);
+          e.z = valZ;
+          e.aux = valAux;
+          if (btn && Array.isArray(allBtns)) {
+            var sA = readScopeKey(btn, opts);
+            for (var i = 0; i < allBtns.length; i += 1) {
+              var b = allBtns[i];
+              if (!b || b === btn) continue;
+              if (sameScope(sA, btn, b)) {
+                var pb = ensureEntry(b);
+                pb.z = valZ;
+                pb.aux = valAux;
+              }
+            }
+          }
+        },
+        clearAux: function (btn) {
+          var e = getEntry(btn);
+          if (e) e.aux = null;
+        },
+        clear: function (btn) {
+          var e = getEntry(btn);
+          if (e) { e.z = null; e.aux = null; }
+        },
+        reset: function () {
+          byCid.clear();
+          byBtn = typeof WeakMap === 'function' ? new WeakMap() : null;
+          fallback = { z: null, aux: null };
+        },
+      };
+    }
+
+    function propagateLinkedCommit(ctx, targetOpt, doc, anchorBtn, h) {
+      if (!doc || !targetOpt || !targetOpt.label || !h || typeof h.collectBtns !== 'function' || typeof h.readCtx !== 'function') return;
+      var btns = h.collectBtns(doc);
+      var aSc = anchorBtn ? readScopeKey(anchorBtn, { readCtx: function () { return ctx; } }) : { cid: (ctx && ctx.conversationId) || '', setter: (ctx && ctx.unwrappedSetSelectedModel) || null, pane: null, ctx: ctx };
+      for (var i = 0; i < btns.length; i += 1) {
+        var b = btns[i];
+        if (!b || b === anchorBtn) continue;
+        var bCtx = h.readCtx(b, null, doc);
+        if (!bCtx) continue;
+        var bSc = readScopeKey(b, { readCtx: function () { return bCtx; } });
+        var linked = false;
+        if (aSc.cid && bSc.cid) linked = aSc.cid === bSc.cid;
+        else if (!aSc.cid && !bSc.cid) {
+          if (aSc.setter && bSc.setter) linked = aSc.setter === bSc.setter;
+          else if (aSc.ctx && bCtx.setCurrentModelConfigByLabel && aSc.ctx.setCurrentModelConfigByLabel === bCtx.setCurrentModelConfigByLabel) linked = true;
+          else if (aSc.pane && bSc.pane) linked = aSc.pane === bSc.pane;
+          else linked = !aSc.pane && !bSc.pane;
+        }
+        if (!linked) continue;
+        if (typeof bCtx.unwrappedSetSelectedModel === 'function' && bCtx.unwrappedSetSelectedModel !== (ctx && ctx.unwrappedSetSelectedModel)) {
+          var mo = null;
+          if (Array.isArray(bCtx.modelOptions)) {
+            for (var j = 0; j < bCtx.modelOptions.length; j += 1) {
+              var cand = bCtx.modelOptions[j];
+              if (cand && (cand.label === targetOpt.label || (targetOpt.modelId && cand.modelId === targetOpt.modelId && cand.value === targetOpt.value))) {
+                mo = cand; break;
+              }
+            }
+          }
+          if (mo && (!bCtx.selectedModel || bCtx.selectedModel.label !== targetOpt.label)) {
+            var pSc = b.closest ? b.closest('[data-testid="agent-input-box"],[data-testid="conversation-view"]') : null;
+            var ed = pSc && pSc.querySelector ? pSc.querySelector('[contenteditable="true"]') : null;
+            var prevEl = doc ? doc.activeElement : null;
+            var blockF = function () { try { if (ed && ed.blur) ed.blur(); } catch (ef) {} };
+            if (ed && ed.addEventListener) ed.addEventListener('focus', blockF, true);
+            try {
+              bCtx.unwrappedSetSelectedModel(mo);
+              bCtx.selectedModel = mo;
+              if (ed && doc && doc.activeElement === ed) {
+                try { if (ed.blur) ed.blur(); } catch (eb) {}
+                if (prevEl && prevEl !== ed && prevEl.focus) try { prevEl.focus(); } catch (ep) {}
+              }
+            } catch (e) {} finally {
+              if (ed && ed.removeEventListener) ed.removeEventListener('focus', blockF, true);
+            }
+          }
+        }
+      }
+      var rt = (doc && doc.defaultView) || (typeof window !== 'undefined' ? window : globalThis);
+      try { if (rt && rt.__agCodexEffortSliderInstance && typeof rt.__agCodexEffortSliderInstance.rescan === 'function') rt.__agCodexEffortSliderInstance.rescan(); } catch (e2) {}
+    }
+
     return {
       resolvePulseHostForTelemetry: resolvePulseHostForTelemetry,
       resolveLiveModelDomNode: resolveLiveModelDomNode,
@@ -254,6 +415,9 @@
       readHostLiveInvokedModel: readHostLiveInvokedModel,
       resolveLiveOrchBadge: resolveLiveOrchBadge,
       createLiveModelObserverManager: createLiveModelObserverManager,
+      isOpenMenuNode: isOpenMenuNode,
+      createTriggerBadgeStore: createTriggerBadgeStore,
+      propagateLinkedCommit: propagateLinkedCommit,
     };
   }
 );

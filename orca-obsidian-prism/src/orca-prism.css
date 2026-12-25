@@ -1,5 +1,5 @@
 /* ============================================================================
- * Orca Obsidian Prism v2.0 — 全套 1:1 光学表面材质（6 主题 × 4 强调色）与全模块样式
+ * Orca Obsidian Prism — 全套 1:1 光学表面材质（6 主题 × 4 强调色）与全模块样式
  * 涵盖：
  *   1. 6 主题 × 4 强调色 × 3 圆角光学令牌体系（与上游 v2-tokens.css / style.css 1:1 对齐）
  *   2. 底部 WebGL2 地平线呼吸光晕 + 顶部棱镜细光条 + 可选对话矩阵字符波纹
@@ -702,7 +702,7 @@ html[data-orca-prism="1"] [data-orca-prism-native-effort-host="1"] {
   align-items: stretch !important;
   gap: 5px !important;
   width: 100% !important;
-  padding: 2px 0 0 !important;
+  padding: 5px 0 !important;
   box-sizing: border-box !important;
 }
 html[data-orca-prism="1"] [data-orca-prism-native-effort-control="1"],
@@ -1057,6 +1057,16 @@ html[data-orca-prism="1"] [data-composer-control="model"] {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.78); }
 }
+/* 窗口失焦：常驻呼吸 / 旋转动画原地暂停，回到窗口从停下处继续 */
+html[data-orca-prism-idle="1"] .op-tele-quota-val,
+html[data-orca-prism-idle="1"] .op-tele-state,
+html[data-orca-prism-idle="1"] .op-tele-live-dot,
+html[data-orca-prism-idle="1"] .op-mini-badge::before,
+html[data-orca-prism-idle="1"] .op-vial-conn-dot,
+html[data-orca-prism-idle="1"] .op-vial-refresh-icon,
+html[data-orca-prism-idle="1"] .ag-cs-smooth-caret {
+  animation-play-state: paused !important;
+}
 /* 上下文环无统计：虚线空环 + 「—」，与 0% 真实空窗口明确区分 */
 .op-ctx-trigger[data-ctx-state="empty"] .op-ring-track {
   stroke-dasharray: 2.2 2.1;
@@ -1271,6 +1281,8 @@ html[data-ag-cs-theme="light"] .op-mini-badge[data-tone="pending"] {
 }
 
 /* 窄窗口自适应防溢出：中窗隐藏 tok/s，窄窗仅留 周XX% · ◯ XX% */
+/* 只有英文界面会用到这一档：上下文还能从 Orca 自己的按钮打开 */
+.op-telemetry-strip[data-density="tiny"] { display: none; }
 .op-telemetry-strip[data-density="medium"] .op-tele-speed,
 .op-telemetry-strip[data-density="medium"] .op-tele-sep-speed {
   display: none;
@@ -1924,6 +1936,82 @@ html[data-ag-cs-theme="light"] .op-vial-route-note[data-tone="warn"]::before {
   display: none;
 }
 .op-vial-stale-tag[data-show="1"] { display: inline-flex; }
+
+/* CC Pro 当前账号标识条：克制玻璃胶囊，一眼确认区服/账号前缀与所属环境 */
+.op-vial-account-bar {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--op-fg-secondary);
+  background: rgba(230, 140, 110, 0.1);
+  border: 1px solid rgba(230, 140, 110, 0.24);
+}
+.op-vial-account-bar[data-show="1"] {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.op-vial-account-bar[data-tone="warn"] {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+.op-vial-account-bar[data-tone="muted"] {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+.op-vial-account-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #e68c6e;
+  box-shadow: 0 0 6px rgba(230, 140, 110, 0.55);
+}
+.op-vial-account-bar[data-tone="warn"] .op-vial-account-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+}
+.op-vial-account-bar[data-tone="muted"] .op-vial-account-dot {
+  background: #94a3b8;
+  box-shadow: none;
+}
+.op-vial-account-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--op-fg-primary);
+}
+.op-vial-account-scope {
+  display: none;
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: var(--op-fg-muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.op-vial-account-scope[data-show="1"] { display: inline-flex; }
+html[data-ag-cs-theme="light"] .op-vial-account-bar {
+  background: rgba(194, 89, 52, 0.08);
+  border-color: rgba(194, 89, 52, 0.22);
+}
+html[data-ag-cs-theme="light"] .op-vial-account-dot {
+  background: #c25934;
+  box-shadow: none;
+}
+html[data-ag-cs-theme="light"] .op-vial-account-scope {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.12);
+}
 
 /* 6 渠道分段控件（Gemini / Claude / Codex / DS / Hapi / CC Pro）：等宽栅格不换行、家族色圆点、
  * 选中态浮起卡片、当前会话所用池底部亮线；官方订阅（CC Pro）以空心环点与 AGY Claude 实心点区分 */

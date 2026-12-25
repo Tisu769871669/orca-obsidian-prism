@@ -74,6 +74,45 @@ function hasClaudeProfileArtifacts(homePath) {
 }
 
 /**
+ * 仅只读提取 Claude 账号的非敏感展示标识（如邮箱与托管账号 ID），绝不读取任何凭据字段
+ */
+export function readClaudeProfileMeta(homePath, { isDefault = false } = {}) {
+  if (!homePath) return { email: null, accountId: null };
+  const resolved = path.resolve(homePath);
+  const claudeJsonCandidates = [path.join(resolved, '.claude.json')];
+  if (isDefault) {
+    claudeJsonCandidates.push(path.join(path.dirname(resolved), '.claude.json'));
+  }
+
+  let email = null;
+  for (const cand of claudeJsonCandidates) {
+    const obj = readJsonSafe(cand);
+    const rawEmail = obj?.oauthAccount?.emailAddress ?? obj?.oauthAccount?.email;
+    if (typeof rawEmail === 'string' && rawEmail.trim()) {
+      email = rawEmail.trim();
+      break;
+    }
+  }
+
+  let accountId = null;
+  if (!isDefault) {
+    const profileJsonCandidates = [
+      path.join(path.dirname(resolved), 'profile.json'),
+      path.join(resolved, 'profile.json'),
+    ];
+    for (const cand of profileJsonCandidates) {
+      const obj = readJsonSafe(cand);
+      if (typeof obj?.accountId === 'string' && obj.accountId.trim()) {
+        accountId = obj.accountId.trim();
+        break;
+      }
+    }
+  }
+
+  return { email, accountId };
+}
+
+/**
  * 解析 selected-host 文件指向的托管账号 home 目录
  */
 function resolveSelectedHostHome(profilesRoot) {
@@ -135,10 +174,13 @@ export function discoverClaudeHomes({
     const projectsDir = path.join(resolved, 'projects');
     const credentialsPath = path.join(resolved, '.credentials.json');
     const settingsPath = path.join(resolved, 'settings.json');
+    const meta = readClaudeProfileMeta(resolved, { isDefault: sourceType === 'default' });
     results.push({
       homeDir: resolved,
-      profileId: profileId || path.basename(resolved),
+      profileId: meta.accountId || profileId || path.basename(resolved),
       sourceType,
+      selected: sourceType === 'managed-selected',
+      accountEmail: meta.email,
       mtimeMs: mtimeMs || computeHomeFreshnessMs(resolved),
       projectsDir: isExistingDir(projectsDir) ? projectsDir : '',
       credentialsPath: fs.existsSync(credentialsPath) ? credentialsPath : '',

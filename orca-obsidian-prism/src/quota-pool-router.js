@@ -12,6 +12,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
+  const { tr } = globalThis.__orcaPrismI18n;
 
   const CORE_POOL_ORDER = ['gemini', 'claude', 'codex'];
 
@@ -19,7 +20,7 @@
   const GENERIC_MODEL_TOKENS = new Set([
     'claude', 'opus', 'sonnet', 'haiku', 'fable',
     'codex', 'gpt', 'openai', 'o1', 'o3', 'o4',
-    'gemini', 'neon', 'carbon', 'hydrogen', 'argon', 'flash', 'orchestrator',
+    'gemini', 'neon', 'carbon', 'hydrogen', 'helium', 'argon', 'flash', 'orchestrator',
     'pro', 'max', 'mini', 'nano', 'lite', 'fast', 'ultra', 'plus',
     'thinking', 'adaptive', 'low', 'medium', 'high', 'xhigh',
     'auto', 'standard', 'preview', 'latest', 'chat', 'code', 'instruct', 'base',
@@ -210,7 +211,7 @@
     }
 
     // 4. AGY Gemini 系列（DeepSeek Flash 已在第 1 步优先拦截）
-    if (/\b(gemini|neon|carbon|hydrogen|argon|flash|orchestrator)\b|编排/.test(rawModel)) {
+    if (/\b(gemini|neon|carbon|hydrogen|helium|argon|flash|orchestrator)\b|编排/.test(rawModel)) {
       return 'gemini';
     }
 
@@ -277,12 +278,493 @@
     return /[¥￥]/.test(String(displayText || ''));
   }
 
+  function cleanIdent(value) {
+    return typeof value === 'string' && value.trim() ? value.trim() : '';
+  }
+
+  function normIdent(value) {
+    return cleanIdent(value).toLowerCase();
+  }
+
+  function emailPrefix(email) {
+    const clean = cleanIdent(email);
+    if (!clean) return '';
+    const at = clean.indexOf('@');
+    return at > 0 ? clean.slice(0, at) : clean;
+  }
+
+  function normalizeCcProStatus(rawStatus, available) {
+    const s = normIdent(rawStatus);
+    if (s === 'auth_error' || s === 'unauthorized' || s === 'invalid_auth') return 'unauthorized';
+    if (s === 'token_expired' || s === 'expired') return 'token_expired';
+    if (s === 'no_credentials' || s === 'unconfigured' || s === 'missing_credentials' || s === 'unavailable') return 'no_credentials';
+    if (s === 'proxy_required') return 'proxy_required';
+    if (s === 'unreachable' || s === 'network' || s === 'network_error' || s === 'timeout') return 'unreachable';
+    if (s === 'ok' && available) return 'ok';
+    if (s === 'error') return 'error';
+    return available ? 'ok' : 'error';
+  }
+
+  // 沿用原来的本机/远端和系统默认路由，只在入口处把比较对象换成同一批代号。
+  const codedPools = new WeakMap();
+  function codedPool(pool) {
+    if (!pool) return pool;
+    if (codedPools.has(pool)) return codedPools.get(pool);
+    const copy = { ...pool, codedAccount: true, ccProProfileId: pool.profileCode, ccProAccountEmail: pool.mailCode };
+    if (pool.ccProSources) copy.ccProSources = {
+      local: codedPool(pool.ccProSources.local), remote: codedPool(pool.ccProSources.remote),
+    };
+    if (pool.ccProAccounts) copy.ccProAccounts = pool.ccProAccounts.map((a) =>
+      ({ ...a, profileId: a.profileCode, email: a.mailCode }));
+    codedPools.set(pool, copy);
+    return copy;
+  }
+
+  async function codeFor(salt, value) {
+    const key = normIdent(value);
+    if (!key) return null;
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + key));
+    return Array.from(new Uint8Array(bytes, 0, 8), (n) => n.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Orca 自身的选择只在本页做比较。等待代号期间不借用另一个账号的额度。
+  const codes = new Map();
+  function resolveCodedPool(pool, ctx, onReady, salt = pool?.codeSalt) {
+    if (!salt) return resolveEffectiveCcProPool(pool, ctx);
+    const native = ctx?.orcaNativeUsage;
+    const values = [ctx?.selectedAccountId, ctx?.selectedEmail, native?.accountId, native?.email];
+    if (!values.some(Boolean)) return resolveEffectiveCcProPool(codedPool(pool), ctx);
+    const key = JSON.stringify([salt, ...values]);
+    if (!codes.has(key)) {
+      const record = {};
+      if (codes.size >= 12) codes.delete(codes.keys().next().value);
+      codes.set(key, record);
+      Promise.all(values.map((v) => codeFor(salt, v))).then((result) => {
+        record.result = result;
+        record.onReady?.();
+        record.onReady = null;
+      }).catch(() => { record.onReady = null; });
+    }
+    const current = codes.get(key);
+    if (!current.result) {
+      current.onReady = onReady;
+      return { ...pool, available: false, h5: null, weekly: null, readDeferred: true };
+    }
+    const [selectedAccountId, selectedEmail, accountId, email] = current.result;
+    return resolveEffectiveCcProPool(codedPool(pool), {
+      ...ctx, selectedAccountId, selectedEmail, orcaNativeUsage: native && { ...native, accountId, email },
+    });
+  }
+
+  function sameAccountIdOrEmail(cand, targetId, targetEmail) {
+    if (!cand || typeof cand !== 'object') return false;
+    const cid = normIdent(cand.profileId || cand.ccProProfileId || cand.accountId || cand.id);
+    const cemail = normIdent(cand.email || cand.ccProAccountEmail);
+    const tid = normIdent(targetId);
+    const temail = normIdent(targetEmail);
+    if (tid && cid && tid === cid) return true;
+    if (temail && cemail && temail === cemail) return true;
+    return false;
+  }
+
+  function hasConflictingAccountIdentity(cand, targetId, targetEmail) {
+    if (!cand || typeof cand !== 'object') return false;
+    const cid = normIdent(cand.profileId || cand.ccProProfileId || cand.accountId);
+    const cemail = normIdent(cand.email || cand.ccProAccountEmail);
+    const tid = normIdent(targetId);
+    const temail = normIdent(targetEmail);
+    if (tid && cid) return tid !== cid;
+    if (temail && cemail) return temail !== cemail;
+    return false;
+  }
+
+  function buildCcProPoolFromAccount(basePool, account, { scope = 'remote', source = 'remote-cc-pro' } = {}) {
+    const hasWin = Boolean(account?.h5 || account?.weekly);
+    const status = normalizeCcProStatus(account?.status, Boolean(account?.available && hasWin));
+    const authBroken = status === 'unauthorized' || status === 'token_expired' || status === 'no_credentials';
+    const available = !authBroken && Boolean(account?.available && hasWin);
+    return {
+      ...(basePool && typeof basePool === 'object' ? basePool : {}),
+      id: 'cc-pro',
+      magpieId: null,
+      kind: 'window',
+      label: cleanIdent(basePool?.label) || 'Claude Code',
+      tabLabel: cleanIdent(basePool?.tabLabel) || 'CC Pro',
+      provider: cleanIdent(basePool?.provider) || 'Claude Code · Official',
+      available,
+      h5: available ? account.h5 || null : null,
+      weekly: available ? account.weekly || null : null,
+      plan: cleanIdent(account?.plan) || cleanIdent(basePool?.plan) || null,
+      readDeferred: false,
+      readAt: cleanIdent(account?.readAt) || (available ? cleanIdent(basePool?.readAt) || null : null),
+      ccProStatus: status,
+      ccProError: available ? null : cleanIdent(account?.error) || null,
+      ccProSource: source,
+      ccProScope: scope,
+      ccProStale: Boolean(account?.stale),
+      ccProProfileId: cleanIdent(account?.profileId) || null,
+      ccProAccountEmail: cleanIdent(account?.email) || null,
+      ccProAccountRegion: cleanIdent(account?.region) || null,
+      ccProSystemDefault: Boolean(account?.isSystemDefault),
+    };
+  }
+
+  function buildCcProPoolFromNative(basePool, nativeUsage, { scope, fallbackAccount = null, selectedId = null, selectedEmail = null, isSystemDefault = false } = {}) {
+    const hasWin = Boolean(nativeUsage?.h5 || nativeUsage?.weekly);
+    const rawStatus = nativeUsage?.failureKind === 'missing-credentials'
+      ? 'no_credentials'
+      : nativeUsage?.failureKind === 'network'
+      ? 'unreachable'
+      : nativeUsage?.status;
+    const status = normalizeCcProStatus(rawStatus, Boolean(nativeUsage?.status === 'ok' && hasWin));
+    const available = status === 'ok' && hasWin;
+    const readAtIso =
+      typeof nativeUsage?.updatedAt === 'number' && Number.isFinite(nativeUsage.updatedAt) && nativeUsage.updatedAt > 0
+        ? new Date(nativeUsage.updatedAt).toISOString()
+        : null;
+    return {
+      ...(basePool && typeof basePool === 'object' ? basePool : {}),
+      id: 'cc-pro',
+      magpieId: null,
+      kind: 'window',
+      label: cleanIdent(basePool?.label) || 'Claude Code',
+      tabLabel: cleanIdent(basePool?.tabLabel) || 'CC Pro',
+      provider: cleanIdent(basePool?.provider) || 'Claude Code · Official',
+      available,
+      h5: available ? nativeUsage.h5 || null : null,
+      weekly: available ? nativeUsage.weekly || null : null,
+      plan: cleanIdent(nativeUsage?.plan) || cleanIdent(fallbackAccount?.plan) || cleanIdent(basePool?.plan) || null,
+      readDeferred: false,
+      readAt: readAtIso || (available ? cleanIdent(basePool?.readAt) || null : null),
+      ccProStatus: status,
+      ccProError: available ? null : cleanIdent(nativeUsage?.error) || cleanIdent(fallbackAccount?.error) || null,
+      ccProSource: 'orca-native',
+      ccProScope: scope || nativeUsage?.scope || null,
+      ccProStale: false,
+      ccProProfileId: isSystemDefault ? 'default' : cleanIdent(nativeUsage?.accountId || selectedId || fallbackAccount?.profileId) || null,
+      ccProAccountEmail: isSystemDefault ? null : cleanIdent(nativeUsage?.email || selectedEmail || fallbackAccount?.email) || null,
+      ccProAccountRegion: isSystemDefault ? null : cleanIdent(fallbackAccount?.region) || null,
+      ccProSystemDefault: Boolean(isSystemDefault || nativeUsage?.isSystemDefault),
+    };
+  }
+
+  function buildUnmatchedCcProPool(basePool, { scope, status = 'error', error = null, profileId = null, email = null, region = null, isSystemDefault = false } = {}) {
+    return {
+      ...(basePool && typeof basePool === 'object' ? basePool : {}),
+      id: 'cc-pro',
+      magpieId: null,
+      kind: 'window',
+      label: cleanIdent(basePool?.label) || 'Claude Code',
+      tabLabel: cleanIdent(basePool?.tabLabel) || 'CC Pro',
+      provider: cleanIdent(basePool?.provider) || 'Claude Code · Official',
+      available: false,
+      h5: null,
+      weekly: null,
+      readDeferred: false,
+      ccProStatus: status,
+      ccProError: error,
+      ccProSource: 'none',
+      ccProScope: scope || null,
+      ccProStale: false,
+      ccProProfileId: isSystemDefault ? 'default' : cleanIdent(profileId) || null,
+      ccProAccountEmail: isSystemDefault ? null : cleanIdent(email) || null,
+      ccProAccountRegion: isSystemDefault ? null : cleanIdent(region) || null,
+      ccProSystemDefault: Boolean(isSystemDefault),
+    };
+  }
+
+  function parseTimestampMs(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim()) {
+      const ts = Date.parse(value);
+      return Number.isFinite(ts) ? ts : 0;
+    }
+    return 0;
+  }
+
+  /**
+   * 依据当前活跃会话环境（remote / local）与 Orca 当前选中的 Claude 账号，
+   * 从多源（Orca 原生实时快照 / 云端多账号目录 / 本机 OAuth 直采）中精准解析有效 CC Pro 池。
+   * 铁律：远端会话绝不被本机残留账号覆盖；选中账号绝不被未选中账号覆盖。
+   */
+  function resolveEffectiveCcProPool(basePool, context = null) {
+    const safeBase = basePool && typeof basePool === 'object' ? basePool : null;
+    const ctx = context && typeof context === 'object' ? context : null;
+    const sources = safeBase?.ccProSources && typeof safeBase.ccProSources === 'object' ? safeBase.ccProSources : null;
+
+    const remotePool =
+      sources?.remote ||
+      (safeBase && (safeBase.ccProSource === 'remote-cc-pro' || safeBase.ccProScope === 'remote') ? safeBase : null);
+    const localPool =
+      sources?.local ||
+      (safeBase && (safeBase.ccProSource === 'local-oauth' || safeBase.ccProScope === 'local') ? safeBase : null);
+    const remoteAccounts = Array.isArray(remotePool?.ccProAccounts)
+      ? remotePool.ccProAccounts
+      : Array.isArray(safeBase?.ccProAccounts)
+      ? safeBase.ccProAccounts
+      : [];
+
+    const nativeUsage = ctx?.orcaNativeUsage && typeof ctx.orcaNativeUsage === 'object' ? ctx.orcaNativeUsage : null;
+    const targetScope =
+      ctx?.envScope === 'remote' || ctx?.envScope === 'local'
+        ? ctx.envScope
+        : nativeUsage?.scope === 'remote' || nativeUsage?.scope === 'local'
+        ? nativeUsage.scope
+        : '';
+
+    const isSystemDefault = Boolean(ctx?.isSystemDefault);
+    const selectedId = isSystemDefault ? '' : cleanIdent(ctx?.selectedAccountId);
+    const selectedEmail = isSystemDefault ? '' : cleanIdent(ctx?.selectedEmail);
+
+    const nativeMatchesScope = Boolean(nativeUsage && (!targetScope || nativeUsage.scope === targetScope));
+    const nativeMatchesAccount = Boolean(
+      nativeMatchesScope &&
+        (isSystemDefault
+          ? Boolean(nativeUsage.isSystemDefault)
+          : !selectedId && !selectedEmail
+          ? true
+          : sameAccountIdOrEmail(nativeUsage, selectedId, selectedEmail))
+    );
+
+    if (targetScope === 'remote') {
+      // 1) 远端选中「系统默认」账号：优先使用 Orca 远端原生状态，绝不用托管账号冒充
+      if (isSystemDefault) {
+        if (nativeMatchesAccount) {
+          return buildCcProPoolFromNative(remotePool || safeBase, nativeUsage, {
+            scope: 'remote',
+            isSystemDefault: true,
+          });
+        }
+        return buildUnmatchedCcProPool(remotePool || safeBase, {
+          scope: 'remote',
+          status: 'no_credentials',
+          error: tr('远端系统默认账号未配置 Claude Pro 订阅凭证'),
+          isSystemDefault: true,
+        });
+      }
+
+      // 2) 远端明确选中了某个托管账号：在云端 accounts[] 与 Orca 原生快照间精准对齐
+      if (selectedId || selectedEmail) {
+        const matchedAcc = remoteAccounts.find((acc) => sameAccountIdOrEmail(acc, selectedId, selectedEmail)) || null;
+        if (matchedAcc) {
+          const remoteAccPool = buildCcProPoolFromAccount(remotePool || safeBase, matchedAcc, {
+            scope: 'remote',
+            source: 'remote-cc-pro',
+          });
+          if (nativeMatchesAccount && nativeUsage.status === 'ok' && (nativeUsage.h5 || nativeUsage.weekly)) {
+            const nativeTs = parseTimestampMs(nativeUsage.updatedAt);
+            const remoteTs = parseTimestampMs(matchedAcc.readAt);
+            // 若云端对应账号不可用或 Orca 实时快照更新，则采用 Orca 实时窗口并保留云端区服/邮箱元信息
+            if (!remoteAccPool.available || nativeTs > remoteTs) {
+              return buildCcProPoolFromNative(remotePool || safeBase, nativeUsage, {
+                scope: 'remote',
+                fallbackAccount: matchedAcc,
+                selectedId,
+                selectedEmail,
+              });
+            }
+          }
+          return remoteAccPool;
+        }
+        // 云端尚未收录该选中账号时，若 Orca 原生有同账号快照直接采用
+        if (nativeMatchesAccount) {
+          return buildCcProPoolFromNative(remotePool || safeBase, nativeUsage, {
+            scope: 'remote',
+            selectedId,
+            selectedEmail,
+          });
+        }
+        // 云端顶层 remotePool 若不冲突（同一账号）则采用，否则绝不拿未选中账号顶替
+        if (remotePool && !hasConflictingAccountIdentity(remotePool, selectedId, selectedEmail)) {
+          return {
+            ...remotePool,
+            ccProScope: 'remote',
+            ccProProfileId: remotePool.ccProProfileId || selectedId || null,
+            ccProAccountEmail: remotePool.ccProAccountEmail || selectedEmail || null,
+          };
+        }
+        return buildUnmatchedCcProPool(remotePool || safeBase, {
+          scope: 'remote',
+          status: 'error',
+          error: tr('暂未获取到当前选中远端账号的配额，请点 ↻ 刷新重试'),
+          profileId: selectedId,
+          email: selectedEmail,
+        });
+      }
+
+      // 3) 远端未读取到具体选中账号时的兜底：优先云端 active 账号，其次 Orca 原生远端快照，绝不回落本机残留号
+      if (remotePool) {
+        if (remoteAccounts.length) {
+          const activeAcc = remoteAccounts.find((acc) => acc.active) || null;
+          if (activeAcc) {
+            return buildCcProPoolFromAccount(remotePool, activeAcc, { scope: 'remote', source: 'remote-cc-pro' });
+          }
+        }
+        return { ...remotePool, ccProScope: 'remote' };
+      }
+      if (nativeMatchesScope) {
+        return buildCcProPoolFromNative(safeBase, nativeUsage, { scope: 'remote' });
+      }
+      return buildUnmatchedCcProPool(safeBase, {
+        scope: 'remote',
+        status: 'error',
+        error: tr('暂未获取到远端环境的 CC Pro 配额'),
+      });
+    }
+
+    if (targetScope === 'local') {
+      // 1) 本机选中「系统默认」账号
+      if (isSystemDefault) {
+        if (localPool && localPool.ccProSystemDefault) {
+          return { ...localPool, ccProScope: 'local' };
+        }
+        if (nativeMatchesAccount) {
+          return buildCcProPoolFromNative(localPool || safeBase, nativeUsage, {
+            scope: 'local',
+            isSystemDefault: true,
+          });
+        }
+        return buildUnmatchedCcProPool(localPool || safeBase, {
+          scope: 'local',
+          status: 'no_credentials',
+          error: tr('本机系统默认账号未配置 Claude Pro 订阅凭证'),
+          isSystemDefault: true,
+        });
+      }
+
+      // 2) 本机明确选中了某个托管账号
+      if (selectedId || selectedEmail) {
+        const localConflict = localPool && hasConflictingAccountIdentity(localPool, selectedId, selectedEmail);
+        if (localPool && !localConflict && localPool.available) {
+          const enriched = {
+            ...localPool,
+            ccProScope: 'local',
+            ccProProfileId: localPool.ccProProfileId || selectedId || null,
+            ccProAccountEmail: localPool.ccProAccountEmail || selectedEmail || null,
+          };
+          if (nativeMatchesAccount && nativeUsage.status === 'ok' && (nativeUsage.h5 || nativeUsage.weekly)) {
+            const nativeTs = parseTimestampMs(nativeUsage.updatedAt);
+            const localTs = parseTimestampMs(localPool.readAt);
+            if (nativeTs > localTs) {
+              return buildCcProPoolFromNative(localPool, nativeUsage, {
+                scope: 'local',
+                selectedId,
+                selectedEmail,
+              });
+            }
+          }
+          return enriched;
+        }
+        // 本机缓存仍是切换前的旧账号，或本机代理未配而 Orca 原生已有该账号实时额度
+        if (nativeMatchesAccount && (localConflict || nativeUsage.status === 'ok')) {
+          return buildCcProPoolFromNative(localPool || safeBase, nativeUsage, {
+            scope: 'local',
+            selectedId,
+            selectedEmail,
+          });
+        }
+        if (localPool && !localConflict) {
+          return {
+            ...localPool,
+            ccProScope: 'local',
+            ccProProfileId: localPool.ccProProfileId || selectedId || null,
+            ccProAccountEmail: localPool.ccProAccountEmail || selectedEmail || null,
+          };
+        }
+        return buildUnmatchedCcProPool(localPool || safeBase, {
+          scope: 'local',
+          status: 'error',
+          error: tr('本机账号已切换，请点 ↻ 刷新拉取新账号额度'),
+          profileId: selectedId,
+          email: selectedEmail,
+        });
+      }
+
+      // 3) 本机未读取到选中账号 ID 时：使用本机直采或本机原生快照，绝不拿远端账号冒充
+      if (localPool) {
+        if (!localPool.available && nativeMatchesScope && nativeUsage.status === 'ok' && (nativeUsage.h5 || nativeUsage.weekly)) {
+          return buildCcProPoolFromNative(localPool, nativeUsage, { scope: 'local' });
+        }
+        return { ...localPool, ccProScope: 'local' };
+      }
+      if (nativeMatchesScope) {
+        return buildCcProPoolFromNative(safeBase, nativeUsage, { scope: 'local' });
+      }
+      return safeBase || buildUnmatchedCcProPool(null, { scope: 'local', status: 'no_credentials' });
+    }
+
+    // 无明确环境上下文时：若当前池自带多账号目录且存在 active 账号，按 active 对齐；否则保持原池
+    if (safeBase && Array.isArray(safeBase.ccProAccounts) && safeBase.ccProAccounts.length > 0 && !safeBase.ccProAccountEmail) {
+      const activeAcc = safeBase.ccProAccounts.find((acc) => acc.active);
+      if (activeAcc) {
+        return buildCcProPoolFromAccount(safeBase, activeAcc, {
+          scope: safeBase.ccProScope || 'remote',
+          source: safeBase.ccProSource || 'remote-cc-pro',
+        });
+      }
+    }
+    return safeBase;
+  }
+
+  /**
+   * 格式化 CC Pro 账号展示标识（如 "TW · alice" / "本机 · bob" / "系统默认"），无任何硬编码账号信息
+   */
+  function formatCcProAccountBadge(pool) {
+    if (!pool || typeof pool !== 'object' || pool.id !== 'cc-pro') return null;
+    const isSystemDefault = Boolean(pool.ccProSystemDefault);
+    const email = cleanIdent(pool.ccProAccountEmail);
+    const region = cleanIdent(pool.ccProAccountRegion).toUpperCase();
+    const profileId = cleanIdent(pool.ccProProfileId);
+    const scope = cleanIdent(pool.ccProScope).toLowerCase();
+    const scopeText = scope === 'remote' ? tr('远端') : scope === 'local' ? tr('本机') : '';
+
+    let text = '';
+    if (isSystemDefault) {
+      text = tr('系统默认');
+    } else if (pool.codedAccount && (email || profileId)) {
+      text = tr('{0}账号 {1}', region ? region + ' · ' : '', (email || profileId).slice(0, 8));
+    } else if (email) {
+      const prefix = emailPrefix(email);
+      text = region ? `${region} · ${prefix}` : prefix;
+    } else if (region) {
+      text = tr('{0} 账号', region);
+    } else if (profileId && profileId !== 'default') {
+      text = tr('账号 {0}', profileId.slice(0, 8));
+    } else {
+      return null;
+    }
+
+    const titleParts = [];
+    if (isSystemDefault) titleParts.push(tr('当前账号：系统默认'));
+    else if (pool.codedAccount) titleParts.push(text);
+    else if (email) titleParts.push(tr('当前账号：{0}', email));
+    else if (profileId) titleParts.push(tr('当前账号：{0}', profileId));
+    if (region) titleParts.push(tr('区域 {0}', region));
+    if (scopeText) titleParts.push(tr('{0}环境', scopeText));
+    if (pool.ccProSource === 'orca-native') titleParts.push(tr('Orca 实时同步'));
+    else if (pool.ccProSource === 'remote-cc-pro') titleParts.push(tr('云端遥测'));
+    else if (pool.ccProSource === 'local-oauth') titleParts.push(tr('本机直采'));
+
+    const tone = !pool.available
+      ? ['unauthorized', 'token_expired', 'no_credentials', 'proxy_required'].includes(pool.ccProStatus)
+        ? 'warn'
+        : 'muted'
+      : 'ok';
+
+    return {
+      text,
+      scopeText,
+      title: titleParts.join(' · '),
+      tone,
+    };
+  }
+
   /**
    * 计算余额池或窗口池的紧凑状态标签（充裕 / 适中 / 紧张 / 离线）
    */
   function resolvePoolStatusTag(pool) {
     if (!pool || typeof pool !== 'object') {
-      return { text: '离线', tone: 'warn' };
+      return { text: tr('离线'), tone: 'warn' };
     }
     if (pool.kind === 'balance') {
       const balVal = typeof pool.balanceValue === 'number' && Number.isFinite(pool.balanceValue)
@@ -290,19 +772,19 @@
         : null;
       if (balVal === null) {
         if (!pool.available && formatCost7dAmount(pool) === null) {
-          return { text: '离线', tone: 'warn' };
+          return { text: tr('离线'), tone: 'warn' };
         }
-        return pool.available ? { text: '在线', tone: 'ok' } : { text: '离线', tone: 'warn' };
+        return pool.available ? { text: tr('在线'), tone: 'ok' } : { text: tr('离线'), tone: 'warn' };
       }
       const isCny = isCnyCurrency(pool.currency, pool.currencySymbol, pool.balanceDisplay);
       if (isCny) {
-        if (balVal >= 100) return { text: '充裕', tone: 'ok' };
-        if (balVal >= 30) return { text: '适中', tone: 'warn' };
-        return { text: '紧张', tone: 'danger' };
+        if (balVal >= 100) return { text: tr('充裕'), tone: 'ok' };
+        if (balVal >= 30) return { text: tr('适中'), tone: 'warn' };
+        return { text: tr('紧张'), tone: 'danger' };
       }
-      if (balVal >= 20) return { text: '充裕', tone: 'ok' };
-      if (balVal >= 5) return { text: '适中', tone: 'warn' };
-      return { text: '紧张', tone: 'danger' };
+      if (balVal >= 20) return { text: tr('充裕'), tone: 'ok' };
+      if (balVal >= 5) return { text: tr('适中'), tone: 'warn' };
+      return { text: tr('紧张'), tone: 'danger' };
     }
 
     const h5Num = pool.h5?.remainingPct;
@@ -311,16 +793,16 @@
     const minPoolPct = validNums.length ? Math.min(...validNums) : null;
     if (minPoolPct === null) {
       if (pool.id === 'cc-pro') {
-        if (pool.ccProStatus === 'proxy_required') return { text: '需代理', tone: 'warn' };
-        if (pool.ccProStatus === 'no_credentials') return { text: '未登录', tone: 'warn' };
-        if (pool.ccProStatus === 'token_expired' || pool.ccProStatus === 'unauthorized') return { text: '已过期', tone: 'warn' };
-        if (pool.ccProStatus === 'unreachable') return { text: '不可达', tone: 'warn' };
+        if (pool.ccProStatus === 'proxy_required') return { text: tr('需代理'), tone: 'warn' };
+        if (pool.ccProStatus === 'no_credentials') return { text: tr('未登录'), tone: 'warn' };
+        if (pool.ccProStatus === 'token_expired' || pool.ccProStatus === 'unauthorized' || pool.ccProStatus === 'auth_error') return { text: tr('已过期'), tone: 'warn' };
+        if (pool.ccProStatus === 'unreachable') return { text: tr('不可达'), tone: 'warn' };
       }
-      return { text: '离线', tone: 'warn' };
+      return { text: tr('离线'), tone: 'warn' };
     }
-    if (minPoolPct >= 60) return { text: '充裕', tone: 'ok' };
-    if (minPoolPct >= 25) return { text: '适中', tone: 'warn' };
-    return { text: '紧张', tone: 'danger' };
+    if (minPoolPct >= 60) return { text: tr('充裕'), tone: 'ok' };
+    if (minPoolPct >= 25) return { text: tr('适中'), tone: 'warn' };
+    return { text: tr('紧张'), tone: 'danger' };
   }
 
   /**
@@ -332,17 +814,17 @@
       const bal = formatBalanceAmount(pool);
       if (bal) return `${short} ${bal}`;
       const cost7d = formatCost7dAmount(pool);
-      if (cost7d) return `${short} 7日 ${cost7d}`;
+      if (cost7d) return tr('{0} 7日 {1}', short, cost7d);
       return `${short} —`;
     }
     const h5Pct = pool?.available && typeof pool.h5?.remainingPct === 'number' ? pool.h5.remainingPct : null;
     const weekPct = pool?.available && typeof pool.weekly?.remainingPct === 'number' ? pool.weekly.remainingPct : null;
     if (h5Pct !== null && weekPct !== null) {
-      return weekPct < h5Pct ? `周 ${Math.round(weekPct)}%` : `5h ${Math.round(h5Pct)}%`;
+      return weekPct < h5Pct ? tr('周 {0}%', Math.round(weekPct)) : `5h ${Math.round(h5Pct)}%`;
     }
     if (h5Pct !== null) return `5h ${Math.round(h5Pct)}%`;
-    if (weekPct !== null) return `周 ${Math.round(weekPct)}%`;
-    return '配额 —';
+    if (weekPct !== null) return tr('周 {0}%', Math.round(weekPct));
+    return tr('配额 —');
   }
 
   function formatQuotaChipTitle(pool) {
@@ -351,27 +833,31 @@
       const bal = formatBalanceAmount(pool);
       const cost7d = formatCost7dAmount(pool);
       const parts = [];
-      if (bal) parts.push(`${title} 余额 ${bal}`);
-      else parts.push(`${title} 余额暂不可用`);
-      if (cost7d) parts.push(`7日实扣 ${cost7d}`);
-      parts.push('点击查看全部配额与手动刷新');
+      if (bal) parts.push(tr('{0} 余额 {1}', title, bal));
+      else parts.push(tr('{0} 余额暂不可用', title));
+      if (cost7d) parts.push(tr('7日实扣 {0}', cost7d));
+      parts.push(tr('点击查看全部配额与手动刷新'));
       return parts.join(' · ');
     }
+    const accountBadge = formatCcProAccountBadge(pool);
+    const parts = [];
+    if (accountBadge?.title) parts.push(accountBadge.title);
     if (!pool?.available && pool?.ccProError) {
-      return `${pool.ccProError} · 点击查看全部配额与手动刷新`;
+      parts.push(tr(pool.ccProError));
     }
-    return '点击查看全部配额与手动刷新';
+    parts.push(tr('点击查看全部配额与手动刷新'));
+    return parts.join(' · ');
   }
 
   function formatCost7dTooltip(pool) {
     if (!pool || pool.kind !== 'balance') return '';
-    const src = pool.cost7dSource === 'provider_actual' ? '上游实扣账单' : 'Magpie 7日用量统计';
+    const src = pool.cost7dSource === 'provider_actual' ? tr('上游实扣账单') : tr('Magpie 7日用量统计');
     const parts = [src];
     if (typeof pool.cost7dCalls === 'number' && Number.isFinite(pool.cost7dCalls)) {
-      parts.push(`7日 ${pool.cost7dCalls} 次调用`);
+      parts.push(tr('7日 {0} 次调用', pool.cost7dCalls));
     }
     if (typeof pool.costTodayDisplay === 'string' && pool.costTodayDisplay.trim()) {
-      parts.push(`今日消耗 ${pool.costTodayDisplay.trim()}`);
+      parts.push(tr('今日消耗 {0}', pool.costTodayDisplay.trim()));
     }
     return parts.join(' · ');
   }
@@ -389,7 +875,7 @@
       const balText = formatBalanceAmount(safePool);
       const cost7dText = formatCost7dAmount(safePool);
       const cost7dTitle = formatCost7dTooltip(safePool);
-      const unavailableText = '暂不可用';
+      const unavailableText = tr('暂不可用');
 
       const balPct = balText
         ? statusTag.tone === 'ok'
@@ -419,7 +905,7 @@
 
       const callsNote =
         typeof safePool.cost7dCalls === 'number' && Number.isFinite(safePool.cost7dCalls)
-          ? `${safePool.cost7dCalls} 次调用`
+          ? tr('{0} 次调用', safePool.cost7dCalls)
           : '';
 
       return {
@@ -428,25 +914,25 @@
         providerTitle,
         statusTag,
         kvRow1: {
-          key: `余额 (${poolTitle})`,
+          key: tr('余额 ({0})', poolTitle),
           value: balText ?? unavailableText,
-          title: balText ? `${providerTitle} 当前余额 ${balText}` : `${providerTitle} 余额暂不可用`,
+          title: balText ? tr('{0} 当前余额 {1}', providerTitle, balText) : tr('{0} 余额暂不可用', providerTitle),
         },
         kvRow2: {
-          key: `7日实扣 (${poolTitle})`,
+          key: tr('7日实扣 ({0})', poolTitle),
           value: cost7dText ?? (safePool.available ? '—' : unavailableText),
           title: cost7dTitle,
         },
         barRow1: {
-          label: '当前余额',
+          label: tr('当前余额'),
           value: balText ?? unavailableText,
           subValue: '',
           pct: balPct,
           barStyle: balText ? statusTag.tone : 'muted',
-          title: balText ? `${providerTitle} 当前余额 ${balText}` : '',
+          title: balText ? tr('{0} 当前余额 {1}', providerTitle, balText) : '',
         },
         barRow2: {
-          label: '7日实扣',
+          label: tr('7日实扣'),
           value: cost7dText ?? '—',
           subValue: callsNote,
           pct: costBarPct,
@@ -457,30 +943,32 @@
     }
 
     const fmtWin = typeof formatWindowTextFn === 'function' ? formatWindowTextFn : () => '—';
-    const unavailLabel = safePool.ccProStatus === 'proxy_required' ? '需配置代理' : '暂不可用';
+    const unavailLabel = safePool.ccProStatus === 'proxy_required' ? tr('需配置代理') : tr('暂不可用');
     const h5Str = safePool.available ? fmtWin(safePool.h5) : unavailLabel;
     const weekStr = safePool.available ? fmtWin(safePool.weekly) : unavailLabel;
     const h5Num = typeof safePool.h5?.remainingPct === 'number' ? Math.max(0, Math.min(100, safePool.h5.remainingPct)) : 0;
     const weekNum = typeof safePool.weekly?.remainingPct === 'number' ? Math.max(0, Math.min(100, safePool.weekly.remainingPct)) : 0;
-    const ccProNote = safePool.ccProError || '';
+    const accountBadge = formatCcProAccountBadge(safePool);
+    const ccProNote = [accountBadge?.title || '', tr(safePool.ccProError || '')].filter(Boolean).join(' · ');
 
     return {
       mode: 'window',
       poolTitle,
       providerTitle,
       statusTag,
+      accountBadge,
       kvRow1: {
-        key: `5h 配额 (${poolTitle})`,
+        key: tr('5h 配额 ({0})', poolTitle),
         value: h5Str,
         title: ccProNote,
       },
       kvRow2: {
-        key: `周配额 (${poolTitle})`,
+        key: tr('周配额 ({0})', poolTitle),
         value: weekStr,
         title: ccProNote,
       },
       barRow1: {
-        label: '5h窗口',
+        label: tr('5h窗口'),
         value: h5Str,
         subValue: '',
         pct: h5Num,
@@ -488,7 +976,7 @@
         title: ccProNote,
       },
       barRow2: {
-        label: '周额度',
+        label: tr('周额度'),
         value: weekStr,
         subValue: '',
         pct: weekNum,
@@ -503,6 +991,9 @@
     normalizePoolOrder,
     listOrderedPools,
     resolveActivePoolId,
+    resolveEffectiveCcProPool,
+    resolveCodedPool,
+    formatCcProAccountBadge,
     resolvePoolStatusTag,
     formatTightestQuotaChip,
     formatQuotaChipTitle,

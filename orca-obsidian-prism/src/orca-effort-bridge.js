@@ -6,6 +6,7 @@
 // ============================================================================
 (function (G) {
   'use strict';
+  const { tr } = globalThis.__orcaPrismI18n;
 
   const POPOVER_ID = 'orca-prism-effort-popover';
   const TRIGGER_CLASS = 'op-effort-trigger';
@@ -17,7 +18,8 @@
   const NATIVE_EMPTY_ROW_ATTR = 'data-orca-prism-native-effort-empty-row';
   const NATIVE_VIEWPORT_ATTR = 'data-orca-prism-native-viewport';
 
-  function createEffortSliderBridge({ getConfig, isDarkTheme, onOpenStateChange } = {}) {
+  function createEffortSliderBridge({ getConfig, isHorizon, isDarkTheme, onOpenStateChange } = {}) {
+    const inHorizon = () => typeof isHorizon === 'function' && isHorizon();
     const doc = document;
     let destroyed = false;
 
@@ -57,6 +59,11 @@
       const cfg = typeof getConfig === 'function' ? getConfig() : null;
       return !cfg?.enabled || cfg?.motionLevel === 'off';
     };
+
+    // 窗口失焦或隐藏时水晶条停在当前帧，重新获得焦点后接着动
+    const isPaused = () =>
+      doc.hidden ||
+      (doc.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1' && !(typeof doc.hasFocus === 'function' && doc.hasFocus()));
 
     const resolveCrystalAccent = () => {
       const html = doc.documentElement;
@@ -119,11 +126,11 @@
       const modelLabel = String(modelChoice?.label || modelVal || 'Model');
 
       const levels = sorted.map((item) => {
-        const zhLbl = br.EFFORT_ZH_LABELS[item.key] || item.label;
+        const zhLbl = br.EFFORT_ZH_LABELS[item.key] ? tr(br.EFFORT_ZH_LABELS[item.key]) : item.label;
         return {
           effort: item.key || item.value,
           value: item.value,
-          label: item.adaptive ? '自适应' : zhLbl,
+          label: item.adaptive ? tr('自适应') : zhLbl,
           rawLabel: item.label,
           adaptive: item.adaptive,
         };
@@ -244,7 +251,7 @@
       try {
         popoverCrystal.step?.(dt);
       } catch {}
-      if (!doc.hidden && !isMotionOff()) {
+      if (!isPaused() && !isMotionOff()) {
         popoverRaf = requestAnimationFrame(stepPopoverCrystal);
       }
     }
@@ -258,7 +265,7 @@
       try {
         nativeCrystal.step?.(dt);
       } catch {}
-      if (!doc.hidden && !isMotionOff()) {
+      if (!isPaused() && !isMotionOff()) {
         nativeRaf = requestAnimationFrame(stepNativeCrystal);
       }
     }
@@ -267,6 +274,7 @@
      * 在给定容器内挂载「星空 22 粒子滑块 + WebGL2 切面水晶条 + 快捷档位按钮」
      */
     function mountSliderInto(container, valueEl, chipsEl, isPopover) {
+      if (inHorizon()) return mountHorizonSlider(container, valueEl);
       const lib = G.AntigravityCodexEffortSlider;
       const snap = readEffortSnapshot();
       if (!lib || typeof lib.mountCodexEffortSlider !== 'function' || !snap) return null;
@@ -344,6 +352,33 @@
       return handle;
     }
 
+    /** 晨线：弯的星空玻璃管。档位和提交仍走同一份快照与 commitOrcaOption */
+    function mountHorizonSlider(container, valueEl) {
+      const panels = G.__orcaPrismHorizonPanels;
+      const snap = readEffortSnapshot();
+      if (!panels || !snap) return null;
+      const br = getBridge();
+      container.textContent = '';
+      const tube = panels.slider(container, {
+        levels: snap.levels,
+        index: snap.currentIndex,
+        locked: snap.levels.length <= 1,
+        onPick: (lv) => {
+          const cur = readEffortSnapshot() || snap;
+          br.commitOrcaOption(cur.fiberState, null, lv.value);
+          if (valueEl) valueEl.textContent = lv.label;
+          nativeHostEl?.removeAttribute('data-ultracode');
+        },
+      });
+      return {
+        refresh() {
+          const cur = readEffortSnapshot();
+          if (cur && tube.index !== cur.currentIndex) tube.set(cur.currentIndex);
+        },
+        unmount: () => tube.unmount(),
+      };
+    }
+
     function syncChipsActive(chipsEl, activeVal) {
       if (!chipsEl) return;
       for (const b of chipsEl.querySelectorAll('.op-effort-chip')) {
@@ -397,11 +432,12 @@
       pop.id = POPOVER_ID;
       pop.setAttribute('data-open', '0');
       pop.setAttribute('data-orca-prism-ignore', '1');
+      if (inHorizon()) pop.setAttribute('data-hz', '1');
       pop.innerHTML = `
         <div class="op-effort-pop-head">
           <div class="op-effort-pop-title">
             <span class="op-effort-pop-dot"></span>
-            <span>推理强度 · 星空水晶轨</span>
+            <span>${tr('推理强度')}${inHorizon() ? '' : tr(' · 星空水晶轨')}</span>
           </div>
           <span class="op-effort-pop-val" data-ef="val">—</span>
         </div>
@@ -436,20 +472,15 @@
       pop.setAttribute('data-open', '1');
 
       // 定位：优先弹出在锚点上方，锚点在顶栏时向下弹出（先完成定位再通知宿主做真实几何重叠避让）
-      const r = popoverAnchor?.getBoundingClientRect?.() || { left: window.innerWidth - 360, right: window.innerWidth - 40, top: window.innerHeight - 100, bottom: window.innerHeight - 70 };
-      const popW = 312;
-      const popH = 148;
-      const left = Math.max(12, Math.min(window.innerWidth - popW - 12, r.right - popW));
-      const preferTop = r.top - popH - 10;
-      const top = preferTop >= 12 ? preferTop : Math.min(window.innerHeight - popH - 12, r.bottom + 10);
-      pop.style.left = `${Math.round(left)}px`;
-      pop.style.top = `${Math.round(top)}px`;
+      repositionPopover();
       if (typeof onOpenStateChange === 'function') onOpenStateChange(true);
 
       popoverSlider = mountSliderInto(hostEl, valEl, chipsEl, true);
+      // 滑块挂载后按实测高度再校准一次，避免弹窗下缘压住锚点
+      repositionPopover();
 
       if (G.__agMotionEngine?.spring) {
-        G.__agMotionEngine.spring(
+        const anim = G.__agMotionEngine.spring(
           pop,
           [
             { opacity: 0, transform: 'translateY(6px) scale(0.97)' },
@@ -457,7 +488,55 @@
           ],
           { preset: 'snappy' }
         );
+        // 对齐上游 v1.0.9 onComposerGeomChange：变换动画结束后作废水晶条等缓存的几何矩形，指针高光立即对准。
+        const settle = () => {
+          if (popoverOpen && popoverEl === pop) getBridge()?.notifyComposerGeomDirty?.('effort-popover-open');
+        };
+        if (anim?.finished && typeof anim.finished.then === 'function') anim.finished.then(settle, settle);
       }
+      return true;
+    }
+
+    /**
+     * 与底栏胶囊弹窗共用同一套锚点几何引擎：锚点脱离文档 / 隐藏 / 零矩形时改用可见模型按钮或右上角总开关，
+     * 均不可用时退回视口右下角，绝不被夹取到左上角
+     */
+    function repositionPopover() {
+      if (!popoverOpen || !popoverEl || !popoverEl.isConnected) return false;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const geo = G.__orcaPrismPopoverGeometry;
+      const candidates = [popoverAnchor, getBridge()?.findVisibleModelButton?.(doc), doc.getElementById('orca-prism-ctrl-fab')];
+      const opts = {
+        align: 'end',
+        alignOffset: 0,
+        gap: 10,
+        popWidth: popoverEl.offsetWidth || 312,
+        popHeight: popoverEl.offsetHeight || 148,
+        viewportWidth: vw,
+        viewportHeight: vh,
+      };
+      if (geo?.computePopoverPosition) {
+        const picked = geo.pickUsableAnchor(candidates, { width: vw, height: vh });
+        if (picked) popoverAnchor = picked.el;
+        geo.applyPopoverPosition(popoverEl, geo.computePopoverPosition({ ...opts, anchorRect: picked?.rect || null }));
+        return true;
+      }
+      // 几何模块缺失时的最小安全兜底：仅接受活体非零矩形锚点
+      let r = null;
+      for (const el of candidates) {
+        const rr = el?.isConnected ? el.getBoundingClientRect?.() : null;
+        if (rr && rr.width >= 1 && rr.height >= 1) {
+          r = rr;
+          break;
+        }
+      }
+      r = r || { left: vw - 360, right: vw - 40, top: vh - 100, bottom: vh - 70 };
+      const left = Math.max(12, Math.min(vw - opts.popWidth - 12, r.right - opts.popWidth));
+      const preferTop = r.top - opts.popHeight - 10;
+      const top = Math.max(12, preferTop >= 12 ? preferTop : Math.min(vh - opts.popHeight - 12, r.bottom + 10));
+      popoverEl.style.left = `${Math.round(left)}px`;
+      popoverEl.style.top = `${Math.round(top)}px`;
       return true;
     }
 
@@ -522,10 +601,23 @@
       return false;
     }
 
+    const MODEL_SEARCH_TEXT_RE = /搜索.*模型|search.*model/i;
+    function findModelSearchInput(scope) {
+      const bridgeFinder = getBridge()?.findModelSelectorSearchInput;
+      if (typeof bridgeFinder === 'function') return bridgeFinder(scope);
+      if (!scope || typeof scope.querySelectorAll !== 'function') return null;
+      for (const input of scope.querySelectorAll('input')) {
+        const ph = input.getAttribute?.('placeholder') || input.placeholder || '';
+        const aria = input.getAttribute?.('aria-label') || '';
+        if (MODEL_SEARCH_TEXT_RE.test(ph) || MODEL_SEARCH_TEXT_RE.test(aria)) return input;
+      }
+      return null;
+    }
+
     function isFooterOnlyContainer(el, dlg) {
       if (!el || el === dlg || !dlg?.contains?.(el)) return false;
       if (el.querySelector?.('[role="listbox"]')) return false;
-      if (el.querySelector?.('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]')) return false;
+      if (findModelSearchInput(el)) return false;
       return true;
     }
 
@@ -576,13 +668,14 @@
       const footerHost = rowsCol || rowSection || inlineRowEl || parentRow || effortControlEl.parentElement;
       if (!footerHost || footerHost === dlg) return null;
 
-      let viewportEl = null;
+      const viewportEls = [];
       for (let cur = footerHost; isFooterOnlyContainer(cur, dlg); cur = cur.parentElement) {
         const cls = String(cur.className || '');
         const hasVar = Boolean(cur.style?.getPropertyValue?.('--option-rows-height'));
-        if (hasVar || cls.includes('option-rows-height') || cls.includes('overflow-clip')) {
-          viewportEl = cur;
-          break;
+        // 同时解除内层 --option-rows-height 视口与新版外层固定高度容器（如 h-[38px]）的高度截断
+        const hasFixedHeight = /(?:^|\s)h-\[\d+(?:\.\d+)?px\](?=\s|$)/.test(cls);
+        if (hasVar || cls.includes('option-rows-height') || cls.includes('overflow-clip') || hasFixedHeight) {
+          viewportEls.push(cur);
         }
       }
 
@@ -592,7 +685,8 @@
         inlineRowEl,
         effortControlEl,
         controlsToHide: [effortControlEl],
-        viewportEl,
+        viewportEl: viewportEls[0] || null,
+        viewportEls,
       };
     }
 
@@ -659,8 +753,13 @@
       if (!target) return;
       target.footerHost.setAttribute(NATIVE_HOST_ATTR, '1');
       target.footerHost.setAttribute(NATIVE_HOST_MODE_ATTR, target.mode);
-      if (target.viewportEl) {
-        target.viewportEl.setAttribute(NATIVE_VIEWPORT_ATTR, '1');
+      const vpList = Array.isArray(target.viewportEls) && target.viewportEls.length
+        ? target.viewportEls
+        : target.viewportEl
+        ? [target.viewportEl]
+        : [];
+      for (const vp of vpList) {
+        vp?.setAttribute?.(NATIVE_VIEWPORT_ATTR, '1');
       }
       for (const ctrl of target.controlsToHide) {
         ctrl?.setAttribute?.(NATIVE_CONTROL_ATTR, '1');
@@ -712,7 +811,7 @@
       let nativeTarget = null;
       for (const dlg of dialogs) {
         if (dlg.id === POPOVER_ID) continue;
-        const hasSearch = dlg.querySelector('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]');
+        const hasSearch = findModelSearchInput(dlg);
         if (!hasSearch || !getBridge()?.isVisibleElement(dlg)) continue;
         const resolved = findNativeEffortTarget(dlg);
         if (resolved) {
@@ -770,10 +869,11 @@
       slot.className = 'op-native-effort-slot';
       slot.setAttribute(NATIVE_SLOT_ATTR, '1');
       slot.setAttribute('data-orca-prism-ignore', '1');
+      if (inHorizon()) slot.setAttribute('data-hz', '1');
       if (snap.isUltracodeActive) slot.setAttribute('data-ultracode', '1');
       slot.innerHTML = `
         <div class="op-effort-pop-head op-native-effort-head">
-          <span class="op-effort-pop-title"><span class="op-effort-pop-dot"></span>推理强度 · 星空水晶轨</span>
+          <span class="op-effort-pop-title"><span class="op-effort-pop-dot"></span>${tr('推理强度')}${inHorizon() ? '' : tr(' · 星空水晶轨')}</span>
           <span class="op-effort-pop-val" data-ef="val">${snap.current?.label || '—'}</span>
         </div>
         <div class="op-effort-slider-host" data-ef="sliderHost"></div>
@@ -796,17 +896,29 @@
       lastPtr.y = ev.clientY;
       if (popoverOpen && popoverCrystal) {
         popoverCrystal.setPointerClient?.(ev.clientX, ev.clientY);
-        if (!popoverRaf && !doc.hidden && !isMotionOff()) {
+        if (!popoverRaf && !isPaused() && !isMotionOff()) {
           popoverLastMs = performance.now();
           popoverRaf = requestAnimationFrame(stepPopoverCrystal);
         }
       }
       if (nativeCrystal && nativeHostEl?.isConnected) {
         nativeCrystal.setPointerClient?.(ev.clientX, ev.clientY);
-        if (!nativeRaf && !doc.hidden && !isMotionOff()) {
+        if (!nativeRaf && !isPaused() && !isMotionOff()) {
           nativeLastMs = performance.now();
           nativeRaf = requestAnimationFrame(stepNativeCrystal);
         }
+      }
+    };
+
+    const onWindowWake = () => {
+      if (destroyed || isPaused() || isMotionOff()) return;
+      if (popoverOpen && popoverCrystal && !popoverRaf) {
+        popoverLastMs = 0;
+        popoverRaf = requestAnimationFrame(stepPopoverCrystal);
+      }
+      if (nativeCrystal && nativeHostEl?.isConnected && !nativeRaf) {
+        nativeLastMs = 0;
+        nativeRaf = requestAnimationFrame(stepNativeCrystal);
       }
     };
 
@@ -822,6 +934,8 @@
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true, capture: true });
+    window.addEventListener('focus', onWindowWake);
+    doc.addEventListener('visibilitychange', onWindowWake);
     doc.addEventListener('click', onDocClick, true);
     doc.addEventListener('keydown', onKeyDown, true);
 
@@ -840,7 +954,9 @@
     return {
       openPopover,
       closePopover,
+      repositionPopover,
       suspend: suspendAll,
+      wake: onWindowWake,
       isOpen: () => popoverOpen,
       sync() {
         if (destroyed) return;
@@ -887,6 +1003,8 @@
         if (destroyed) return;
         destroyed = true;
         window.removeEventListener('pointermove', onPointerMove, { capture: true });
+        window.removeEventListener('focus', onWindowWake);
+        doc.removeEventListener('visibilitychange', onWindowWake);
         doc.removeEventListener('click', onDocClick, true);
         doc.removeEventListener('keydown', onKeyDown, true);
         closePopover();

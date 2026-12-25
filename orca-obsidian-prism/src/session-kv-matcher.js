@@ -18,6 +18,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
+  const { tr } = globalThis.__orcaPrismI18n;
 
   const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
   const LEGACY_P_RE = /(?:^|[:/])p:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::|$)/i;
@@ -143,7 +144,7 @@
     if (!m) return '';
     if (/\b(?:gpt|codex|o1|o3|o4)\b/.test(m)) return 'codex';
     if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(m)) return 'claude';
-    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator)\b/.test(m)) return 'agy';
+    if (/\b(?:gemini|neon|carbon|hydrogen|helium|argon|orchestrator)\b/.test(m)) return 'agy';
     return '';
   }
 
@@ -365,7 +366,7 @@
       matchMethod: 'protocol-live',
       scope,
       source: 'protocol-live',
-      sourceLabel: '本会话',
+      sourceLabel: tr('本会话'),
     }, pkv);
   }
 
@@ -397,7 +398,7 @@
         isBlank: true,
         scope,
         source: 'blank',
-        sourceLabel: '本会话',
+        sourceLabel: tr('本会话'),
       };
     }
 
@@ -492,7 +493,7 @@
         matchMethod: 'exact-id',
         scope,
         source: isRemote ? 'cloud-session' : 'local-' + (exactBest.source || 'session'),
-        sourceLabel: '本会话',
+        sourceLabel: tr('本会话'),
         score: exactBestScore,
       }, useLiveCum ? pkv : exactBest, exactBest);
     }
@@ -514,7 +515,7 @@
         matchMethod: 'fiber-direct',
         scope,
         source: 'fiber',
-        sourceLabel: '本会话',
+        sourceLabel: tr('本会话'),
       };
     }
 
@@ -621,7 +622,7 @@
       matchMethod: 'multi-factor-fallback',
       scope,
       source: isRemote ? 'cloud-session' : 'local-' + (best.source || 'session'),
-      sourceLabel: '本会话',
+      sourceLabel: tr('本会话'),
       score: bestScore,
     }, best);
   }
@@ -635,7 +636,7 @@
   function formatCacheHitDisplay(sessionKv, fallbackGlobal7dPct) {
     if (sessionKv?.isBlank) {
       return {
-        label: '缓存命中 (本会话)',
+        label: tr('缓存命中 (本会话)'),
         valueText: '—',
         barPct: null,
         source: 'blank',
@@ -646,8 +647,8 @@
       const hasLast = Number.isFinite(sessionKv.lastHitPct);
       const last = hasLast ? clampPct(sessionKv.lastHitPct) : null;
       return {
-        label: '缓存命中 (本会话)',
-        valueText: hasLast ? `${cum.toFixed(1)}% · 末轮 ${last.toFixed(1)}%` : `${cum.toFixed(1)}%`,
+        label: tr('缓存命中 (本会话)'),
+        valueText: hasLast ? tr('{0}% · 末轮 {1}%', cum.toFixed(1), last.toFixed(1)) : `${cum.toFixed(1)}%`,
         barPct: cum,
         source: sessionKv.source || 'session',
       };
@@ -655,14 +656,14 @@
     if (Number.isFinite(fallbackGlobal7dPct)) {
       const g7 = clampPct(fallbackGlobal7dPct);
       return {
-        label: '缓存命中 (全局7日)',
+        label: tr('缓存命中 (全局7日)'),
         valueText: `${g7.toFixed(1)}%`,
         barPct: null,
         source: 'global-7d',
       };
     }
     return {
-      label: '缓存命中',
+      label: tr('缓存命中'),
       valueText: '—',
       barPct: null,
       source: 'none',
@@ -676,26 +677,26 @@
   function formatCacheSourceLabel(sessionKv, cacheHitSource) {
     const src = sessionKv?.source || cacheHitSource || 'none';
     const turns = Number(sessionKv?.turns) || 0;
-    const suffix = turns > 0 ? ` · ${turns} 轮` : '';
-    if (src === 'protocol-live') return `协议直采${suffix}`;
+    const suffix = turns > 0 ? tr(' · {0} 轮', turns) : '';
+    if (src === 'protocol-live') return tr('协议直采{0}', suffix);
     if (src === 'local-agy') {
       const userTurns = Number(sessionKv?.userTurns) || 0;
       const modelSteps = Number(sessionKv?.modelSteps) || turns;
       if (userTurns > 0) {
         return modelSteps > userTurns
-          ? `本机 AGY · ${userTurns} 轮 (${modelSteps} 步)`
-          : `本机 AGY · ${userTurns} 轮`;
+          ? tr('本机 AGY · {0} 轮 ({1} 步)', userTurns, modelSteps)
+          : tr('本机 AGY · {0} 轮', userTurns);
       }
-      return `本机 AGY${suffix}`;
+      return tr('本机 AGY{0}', suffix);
     }
-    if (src === 'local-codex') return `本机 Codex${suffix}`;
-    if (src === 'local-claude') return `本机 Claude${suffix}`;
-    if (src === 'cloud-session') return `云端会话${suffix}`;
-    if (src === 'fiber' || src === 'fiber-direct') return '实时会话统计';
-    if (src === 'blank') return '空白会话';
-    if (src === 'unmatched') return '未匹配到当前会话';
-    if (src === 'global-7d' || src === 'global-7d-fallback') return '全局7日';
-    return '暂无数据';
+    if (src === 'local-codex') return tr('本机 Codex{0}', suffix);
+    if (src === 'local-claude') return tr('本机 Claude{0}', suffix);
+    if (src === 'cloud-session') return tr('云端会话{0}', suffix);
+    if (src === 'fiber' || src === 'fiber-direct') return tr('实时会话统计');
+    if (src === 'blank') return tr('空白会话');
+    if (src === 'unmatched') return tr('未匹配到当前会话');
+    if (src === 'global-7d' || src === 'global-7d-fallback') return tr('全局7日');
+    return tr('暂无数据');
   }
 
   return {

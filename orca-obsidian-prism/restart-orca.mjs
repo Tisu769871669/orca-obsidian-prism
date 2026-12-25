@@ -1,23 +1,27 @@
 // 优雅重启 Orca（携带 --remote-debugging-port=0）并等待皮肤自动注入完成
 import { execFileSync, spawn } from 'node:child_process';
 import { listOrcaPages, readOrcaCdpPort } from './src/cdp-client.mjs';
-import { CDP_FLAG, resolveOrcaExePath } from './src/shortcuts.mjs';
+import { say, tr, useSystemLanguage } from './src/i18n-node.mjs';
+import { CDP_FLAG, manualLaunchHint, resolveOrcaExePath } from './src/shortcuts.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
+  if (process.platform !== 'win32') {
+    throw new Error('这个命令只支持 Windows。请完全退出 Orca，再运行：' + manualLaunchHint());
+  }
   const exePath = resolveOrcaExePath();
   if (!exePath) {
-    throw new Error('未找到本机 Orca.exe 安装路径');
+    throw new Error('未找到本机 Orca.exe。请完全退出 Orca，再用自己的安装路径加上 ' + CDP_FLAG + ' 打开它');
   }
 
-  console.log('=== 1. 正在关闭当前 Orca 进程 ===');
+  say('=== 1. 正在关闭当前 Orca 进程 ===');
   try {
     execFileSync('taskkill.exe', ['/IM', 'Orca.exe', '/F'], { stdio: 'ignore', windowsHide: true });
   } catch {}
   await sleep(1400);
 
-  console.log(`=== 2. 以 CDP 模式启动 Orca (${CDP_FLAG}) ===`);
+  say(`=== 2. 以 CDP 模式启动 Orca (${CDP_FLAG}) ===`);
   // 清除父进程可能继承的 ELECTRON_RUN_AS_NODE，避免 Electron 误以 Node CLI 模式启动
   const cleanEnv = { ...process.env };
   delete cleanEnv.ELECTRON_RUN_AS_NODE;
@@ -50,7 +54,7 @@ async function main() {
     child.unref();
   }
 
-  console.log('=== 3. 等待 Orca 渲染窗口与调试端口就绪 ===');
+  say('=== 3. 等待 Orca 渲染窗口与调试端口就绪 ===');
   let port = null;
   let pages = [];
   for (let i = 0; i < 30; i += 1) {
@@ -66,10 +70,11 @@ async function main() {
   if (!port || pages.length === 0) {
     throw new Error('等待 Orca CDP 端口或页面就绪超时');
   }
-  console.log(`[✓] Orca 已就绪 (CDP port=${port}, pages=${pages.length})，守护进程将自动挂载 Obsidian Prism。`);
+  say(`[✓] Orca 已就绪 (CDP port=${port}, pages=${pages.length})，守护进程将自动挂载 Obsidian Prism。`);
 }
 
+useSystemLanguage();
 main().catch((err) => {
-  console.error('[error]', err.message);
+  console.error('[error]', tr(err.message));
   process.exitCode = 1;
 });

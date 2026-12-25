@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import '../src/i18n.js';
 import '../src/stream-telemetry-engine.js';
 import '../src/session-kv-matcher.js';
 import '../src/compact-advisor.js';

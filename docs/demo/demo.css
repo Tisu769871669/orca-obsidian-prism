@@ -1,0 +1,50 @@
+/* 演示页外壳：给 tests/perf/mock-orca.html 换上像样的版面。只管 Orca 那部分，Prism 的样子一条都不写 */
+@font-face { font-family: Geist; font-weight: 100 900; src: url(GEIST_URL); }
+:root { --background: #0a0c14; --card: #14172280; --border: #ffffff12; --foreground: #d3d9e8; --muted-foreground: #8b93aa; --strong: #f1f4fd; --chip: #ffffff10; --code: #c8d3ee; --k: #b7a2ff; --f: #86dcff; --s: #9be3c0; --font-sans: Geist, "Noto Sans CJK SC", sans-serif; }
+html.light { --background: #f5f7fc; --card: #ffffff; --border: #1a254018; --foreground: #333d57; --muted-foreground: #667089; --strong: #131a2e; --chip: #1a25400d; --code: #2c3654; --k: #6a3fd6; --f: #07658f; --s: #0a6b4c; }
+html, body { font: 14px/1.6 var(--font-sans); -webkit-font-smoothing: antialiased; }
+#app { grid-template: 38px 1fr 26px / 272px minmax(0, 1fr); }
+#app.panel { grid-template-columns: 272px minmax(0, 1fr) 540px; }
+#app.panel :is(#title, #status) { grid-column: 1 / -1; }
+#title { gap: 10px; padding: 0 16px; font-size: 12.5px; color: var(--muted-foreground); border: 0; }
+#title b { font-weight: 600; font-size: 13px; color: var(--strong); }
+aside { padding: 4px 10px; border: 0; font-size: 13px; scrollbar-width: none; }
+.find { height: 32px; display: flex; align-items: center; padding: 0 12px; border-radius: 9px; background: var(--chip); color: var(--muted-foreground); }
+aside h6 { margin: 20px 8px 6px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+aside [role="option"] { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; }
+aside [role="option"][aria-selected="true"] { background: var(--chip); }
+aside p { margin: 0; flex: 1; min-width: 0; line-height: 1.45; color: var(--foreground); }
+aside p b { display: block; font-weight: 500; color: var(--strong); }
+aside small, aside em { font-size: 12px; font-style: normal; color: var(--muted-foreground); }
+.ball { width: 30px; height: 30px; flex: none; border-radius: 50%; background: radial-gradient(circle at 34% 24%, hsl(var(--h) 90% 88%), hsl(var(--h) 60% 58%) 38%, hsl(var(--h) 45% 26%) 80%); }
+.dot { width: 7px; height: 7px; margin: 0 4px; flex: none; border-radius: 50%; background: hsl(var(--h) 65% 60%); }
+[role="tablist"] { padding: 5px 10px; border: 0; }
+[role="tab"] { font-size: 13px; color: var(--muted-foreground); padding: 3px 12px; }
+[role="tab"][aria-selected="true"] { background: var(--chip); color: var(--strong); }
+main { border: 1px solid var(--border); border-radius: 12px 12px 0 0; overflow: hidden; }
+.chat-list { width: min(736px, 92%); padding: 26px 0 18px; font-size: 14.5px; line-height: 1.75; }
+.bg-chat-pane { scrollbar-width: none; }
+.chat-list p { margin: 0 0 12px; }
+.chat-list ul { margin: 0 0 14px; padding-left: 20px; }
+.chat-list strong { font-weight: 600; color: var(--strong); }
+.chat-list button { padding: 0; font-size: 12.5px; color: var(--muted-foreground); margin-bottom: 4px; }
+.msg[data-role="user"] { display: flex; justify-content: flex-end; }
+.msg[data-role="user"] > div { margin: 6px 0; padding: 8px 15px; color: var(--strong); }
+.msg[data-role="user"] p { margin: 0; }
+.chat-list pre { margin: 4px 0 16px; padding: 14px 16px; background: var(--chip); color: var(--code); font: 12.8px/1.7 "Noto Sans Mono CJK SC", monospace; overflow: hidden; }
+.k { color: var(--k); } .f { color: var(--f); } .s { color: var(--s); }
+.composer-wrap { width: min(736px, 92%); }
+.editor p { margin: 0; }
+.bar button { font-size: 13px; color: var(--muted-foreground); }
+.composer-wrap > .row { color: var(--muted-foreground); padding-left: 8px; }
+#status { border: 0; font-size: 11.5px; color: var(--muted-foreground); }
+[role="dialog"] { background: color-mix(in srgb, var(--background) 92%, #8fa8ff); box-shadow: 0 18px 60px #0008; }
+[role="dialog"] input { width: 100%; padding: 6px 4px 10px; font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+[role="dialog"] [role="option"] { padding: 6px 8px; border-radius: 8px; }
+#changes { display: none; padding: 14px 22px; font-size: 13px; overflow: hidden; }
+#app.panel #changes { display: block; }
+#changes h4 { margin: 6px 0 14px; font-size: 14px; font-weight: 600; color: var(--strong); }
+#changes .file { display: flex; gap: 10px; padding: 7px 0; } #changes .file span { flex: 1; } #changes ins, #changes del { text-decoration: none; font-size: 12px; } #changes ins { color: var(--s); } #changes del { color: #f08a7c; }
+#changes pre { padding: 14px 0; background: var(--chip); color: var(--code); font: 12.3px/1.8 "Noto Sans Mono CJK SC", monospace; }
+#changes pre i { display: block; padding: 0 14px; font-style: normal; white-space: pre; } #changes pre .add { background: #3fbf8f1f; } #changes pre .cut { background: #f08a7c1c; }
+#ptr { position: fixed; z-index: 99999; left: 0; top: 0; width: 20px; height: 20px; pointer-events: none; }

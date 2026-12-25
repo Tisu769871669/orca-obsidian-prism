@@ -1,0 +1,102 @@
+/* 晨线。能直接搬进 src/ 的样式：地平线、输入区、滑块、额度。颜色全在最上面两组变量里。
+ * 规矩：冷光（--hz-g1/g2）是环境和数据；琥珀（--hz-amber）只给「你的手在这里」：光标、发送、选中的强度；
+ *       告警（--hz-bad）是珊瑚红，而且总带一个三角和一句话，不单靠颜色。 */
+[data-hz=dark]{--hz-g1:#7fe3ff;--hz-g2:#a78bff;--hz-amber:#f2b84b;--hz-amber-ink:#ffe2ab;--hz-bad:#ff8670;--hz-fg:#ccd5ea;--hz-strong:#eef3ff;--hz-muted:#98a5c6;--hz-dim:#8492b8;--hz-ink:#a9c4ff;
+ --hz-ground:rgb(5,8,19);--hz-panel:#0b1024;--hz-glass:160,190,255;--hz-shadow:0 4px 60px -6px rgba(0,0,8,.8);--hz-focus:#7fe3ff;--hz-link:#7fe3ff;--hz-stop:#ffe2ab}
+[data-hz=light]{--hz-g1:#0a86b8;--hz-g2:#6a4df0;--hz-amber:#d08a10;--hz-amber-ink:#8a5200;--hz-bad:#c0321a;--hz-fg:#333d60;--hz-strong:#121a3a;--hz-muted:#505a7e;--hz-dim:#5d678b;--hz-ink:#3c5096;
+ --hz-ground:rgb(250,251,255);--hz-panel:#fbfcff;--hz-glass:120,150,235;--hz-shadow:0 4px 50px -6px rgba(40,56,120,.30);--hz-focus:#0a6fa0;--hz-link:#086592;--hz-stop:#d08a10}
+[data-hz]{--hz-num:"Prism Jost","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;--hz-line:color-mix(in srgb,var(--hz-ink) 13%,transparent)}
+
+/* ---- 地平线 ---- */
+.hz-frame{position:absolute;top:0;bottom:-24px;/* 地面一直铺到状态栏底下，中间没有接缝 */z-index:2;overflow:clip;pointer-events:none}
+.hz-layer{position:absolute;left:0;right:0;top:0;height:0;pointer-events:none}
+.hz-layer>*{position:absolute}.hz-art,.hz-sun,.hz-ruler{left:0;top:0}.hz-art canvas,.hz-sun canvas,.hz-ruler canvas{position:absolute;left:0;top:0;display:block}
+.hz-art{opacity:.72;transition:opacity .28s}[data-focus="1"]>.hz-art,.hz-layer:not([data-star=empty])>.hz-art{opacity:1}
+.hz-earth{left:0;right:0;height:1200px;background:linear-gradient(90deg,color-mix(in srgb,var(--hz-ground) 40%,transparent) calc(var(--left) - 80px),var(--hz-ground) calc(var(--left) + 16px))}
+.hz-hit{left:0;right:0;top:0;height:1400px;pointer-events:auto;cursor:text}
+/* 能打字的地方：弧线下面一片淡玻璃，聚焦时亮起来 */
+.hz-glass{left:0;right:0;top:0;height:1400px;opacity:.42;transition:opacity .28s;-webkit-mask:linear-gradient(90deg,transparent calc(var(--x0) - 40px),#000 calc(var(--x0) + 90px) calc(var(--x1) - 90px),transparent calc(var(--x1) + 30px));
+ background:linear-gradient(rgba(var(--hz-glass),.20) var(--top),rgba(var(--hz-glass),.105) calc(var(--top) + 34px),rgba(var(--hz-glass),.045) calc(var(--top) + 130px),rgba(var(--hz-glass),.03) calc(var(--top) + 330px))}
+/* 浅色里地面本来就亮：没聚焦时压暗一点，聚焦变回纯白 */
+.hz-shade{left:0;right:0;top:0;height:1400px;background:rgba(66,88,168,.085);opacity:0;transition:opacity .28s}[data-dark="0"]>.hz-shade{opacity:1}[data-dark="0"][data-focus="1"]>.hz-shade{opacity:0}
+/* 聚焦时弧线底下多一道亮边 */
+.hz-edge{left:0;top:0;color:var(--hz-g1);opacity:0;transition:opacity .28s;-webkit-mask:linear-gradient(90deg,transparent calc(var(--x0) + 60px),#000 calc(var(--x0) + 190px),#000 55%,transparent calc(var(--x1) - 190px))}.hz-edge svg{display:block}[data-focus="1"]>.hz-edge{opacity:.75}
+.hz-layer:has(.hz-hit:hover)>.hz-glass{opacity:.66}.hz-layer[data-focus="1"]>.hz-glass{opacity:1}
+.hz-ruler{opacity:.8;transition:opacity .28s}[data-focus="1"]>.hz-ruler{opacity:1}
+.hz-sun{opacity:0;transition:opacity .3s}:is([data-star=ready],[data-star=queue])>.hz-sun{opacity:1}[data-star=busy]>.hz-sun{opacity:.20}
+
+/* ---- 星：发送键。能点的范围 48×48，不管画多大 ---- */
+.hz-star,.hz-stop2{pointer-events:auto;width:48px;height:48px;margin:-24px 0 0 -24px;padding:0;border:0;background:none;border-radius:50%;cursor:pointer;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
+.hz-star>*{position:absolute}.hz-star-art{display:block;overflow:visible}
+.hz-star .hz-star-art{opacity:0;scale:.7;transition:opacity .22s,scale .28s cubic-bezier(.22,1,.36,1)}
+[data-star=empty] .hz-star [data-tone=rest]{opacity:.95;scale:.68}
+:is([data-star=ready],[data-star=queue]) .hz-star [data-tone=hot]{opacity:1;scale:1;filter:drop-shadow(0 0 6px rgba(255,205,120,.9))}
+[data-star=error] .hz-star [data-tone=bad]{opacity:1;scale:.92;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--hz-bad) 80%,transparent))}
+.hz-hoop{inset:4px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hz-amber-ink) 34%,transparent);background:radial-gradient(circle,color-mix(in srgb,var(--hz-ground) 60%,transparent),transparent 72%);transition:box-shadow .16s,inset .2s cubic-bezier(.22,1,.36,1)}
+[data-star=empty] .hz-hoop{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hz-ink) 26%,transparent)}
+.hz-star:hover .hz-hoop{inset:0;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hz-amber-ink) 85%,transparent)}[data-star=empty] .hz-star:hover .hz-hoop{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hz-ink) 50%,transparent)}
+.hz-star:active .hz-star-art{scale:.9}
+.hz-queue:focus-visible{outline:2px solid var(--hz-focus);outline-offset:1px}
+:is(.hz-star,.hz-stop2):focus-visible{border-radius:50%;outline:2px solid var(--hz-focus);outline-offset:2px}
+/* 排队：圈变成一段一段的 */
+[data-star=queue] .hz-hoop{inset:1px;box-shadow:none;border:1.5px dashed color-mix(in srgb,var(--hz-amber-ink) 75%,transparent)}
+[data-star=error] .hz-hoop,[data-star=error] .hz-star:hover .hz-hoop{box-shadow:inset 0 0 0 1.5px var(--hz-bad)}
+/* 停止：实心圆底加方块，和星完全两个样子；外圈那道小弧就是「正在干活」 */
+.hz-square{width:14px;height:14px;border-radius:3.5px;background:var(--hz-stop);opacity:0;scale:.4;transition:opacity .16s,scale .24s cubic-bezier(.22,1,.36,1)}
+[data-star=busy] .hz-square{opacity:1;scale:1}
+[data-star=busy] .hz-hoop{inset:3px;background:color-mix(in srgb,var(--hz-ink) 16%,var(--hz-ground));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hz-ink) 38%,transparent),0 4px 14px rgba(0,0,10,.35)}
+[data-star=busy] .hz-star:hover .hz-hoop{inset:1px;background:color-mix(in srgb,var(--hz-ink) 28%,var(--hz-ground));box-shadow:inset 0 0 0 1.5px var(--hz-amber-ink),0 4px 14px rgba(0,0,10,.35)}
+[data-star=busy] .hz-star::after{content:"";position:absolute;inset:3px;border-radius:50%;padding:2px;background:conic-gradient(transparent 62%,var(--hz-g1) 92%,#fff);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;animation:hz-turn 1.5s linear infinite}
+@keyframes hz-turn{to{transform:rotate(360deg)}}
+/* 正在生成时又写了字：星回来管排队，停止挪到左边一颗小的 */
+.hz-stop2{width:44px;height:44px;margin:-22px 0 0 -22px;opacity:0;scale:.6;visibility:hidden;transition:opacity .18s,scale .24s cubic-bezier(.22,1,.36,1),visibility 0s .2s}
+.hz-stop2::before{content:"";position:absolute;inset:7px;border-radius:50%;background:color-mix(in srgb,var(--hz-ink) 16%,var(--hz-ground));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--hz-ink) 42%,transparent)}
+.hz-stop2::after{content:"";position:absolute;inset:7px;border-radius:50%;padding:2px;background:conic-gradient(transparent 62%,var(--hz-g1) 92%,#fff);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor}
+.hz-stop2 b{position:relative;width:10px;height:10px;border-radius:2.5px;background:var(--hz-stop)}.hz-stop2:hover::before{box-shadow:inset 0 0 0 1.5px var(--hz-amber-ink)}
+[data-star=queue] .hz-stop2{opacity:1;scale:1;visibility:visible;transition-delay:0s}[data-star=queue] .hz-stop2::after{animation:hz-turn 1.5s linear infinite}
+/* 排着的每一条是一颗小星，在地平线右端底下等着；点开能看、能删 */
+.hz-queue{pointer-events:auto;display:flex;align-items:center;gap:1px;height:21px;padding:0 6px;margin-right:-6px;border:0;border-radius:7px;background:none;cursor:pointer;white-space:nowrap}.hz-queue[hidden]{display:none}.hz-queue:hover{background:color-mix(in srgb,var(--hz-ink) 14%,transparent)}.hz-queue em{margin-left:4px;font:12.5px/1 var(--hz-num);color:var(--hz-fg);font-style:normal}.hz-queue.tight span{display:none}.hz-queue.tight svg~svg{display:none}
+.hz-spark{width:9px;height:9px;margin:-4px 0 0 -4px;border-radius:50%;opacity:0;background:radial-gradient(circle,#fff,#ffd98a 45%,transparent 72%);box-shadow:0 0 14px 4px rgba(255,205,120,.6)}
+.hz-star[data-tip]:is(:hover,:focus-visible)::before,.hz-stop2[data-tip]:is(:hover,:focus-visible)>b::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 7px);left:50%;translate:-50% 0;padding:3px 9px;border-radius:7px;white-space:pre;font:12px/1.5 var(--hz-num);color:var(--hz-strong);background:var(--hz-panel);box-shadow:0 0 0 1px var(--hz-line),0 6px 18px rgba(0,0,10,.3);pointer-events:none}
+.hz-stop2[data-tip]:is(:hover,:focus-visible)>b::after{content:"停止";bottom:24px}
+
+/* ---- 宠物：站在弧上 ---- */
+.hz-pets{height:84px;overflow:visible}
+.hz-pets .ag-v2-mascot-actor{position:absolute;inset:auto auto 0 0;width:96px;height:84px;pointer-events:auto;cursor:grab;touch-action:none;outline:0;transform-origin:48px 82px;transition:transform .22s cubic-bezier(.22,1,.36,1)}
+.hz-pets .ag-v2-mascot-canvas{position:relative;width:96px;height:84px;display:block;image-rendering:pixelated;pointer-events:none}
+.hz-pets .ag-v2-chroma-fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hz-pets .ag-v2-mascot-actor::after{content:"";position:absolute;left:22px;bottom:-3px;width:52px;height:8px;border-radius:50%;background:radial-gradient(50% 50%,rgba(0,0,12,.55),transparent)}[data-dark="0"] .ag-v2-mascot-actor::after{background:radial-gradient(50% 50%,rgba(40,56,120,.30),transparent)}
+
+/* ---- 数字 ---- */
+.hz-num{font-family:var(--hz-num);font-weight:300;color:var(--hz-strong);line-height:1;font-variant-numeric:tabular-nums}.hz-num u{text-decoration:none;font-size:.5em;color:var(--hz-muted);margin-left:1px}
+[data-hz=light] .hz-num{font-weight:350}
+.hz-tri{flex:none;color:var(--hz-bad);vertical-align:-1px}
+
+/* ---- 推理强度 ---- */
+.hz-tube{position:relative;outline:0;cursor:pointer;touch-action:none;user-select:none}.hz-tube>*{position:absolute}.hz-tube canvas{position:absolute;left:0;top:0}.hz-tube :is(.t0,.t1){left:0;top:0;right:0;bottom:0}
+.hz-tube .dot{width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(200,215,255,.42)}.hz-tube .dot.lit{background:#fff;box-shadow:0 0 6px #cfeaff}
+.hz-tube .lb{translate:-50% -8px;padding:0 5px;font-size:12px;line-height:18px;color:var(--hz-muted);white-space:nowrap;transition:color .16s}.hz-tube .lb.past{color:var(--hz-fg)}.hz-tube .lb.on{color:var(--hz-amber-ink);font-weight:500}
+.hz-knob{left:-19px;top:-19px;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;cursor:grab;background:radial-gradient(circle at 36% 26%,rgba(255,255,255,.75),rgba(255,236,204,.20) 30%,rgba(60,36,14,.55) 72%);box-shadow:inset 0 0 0 1.3px rgba(255,238,205,.9),inset 0 -5px 9px rgba(255,190,90,.40),0 0 20px 2px rgba(242,176,74,.55),0 5px 12px rgba(0,0,0,.4)}
+.hz-tube[data-live]:not([data-drag]) .hz-knob{transition:transform .26s cubic-bezier(.22,1,.36,1)}.hz-tube[data-live]:not([data-drag]) .t1{transition:clip-path .26s cubic-bezier(.22,1,.36,1)}.hz-tube[data-drag],.hz-tube[data-drag] .hz-knob{cursor:grabbing}
+.hz-tube:focus-visible .hz-knob{outline:2px solid var(--hz-focus);outline-offset:3px}
+.hz-tube[data-locked]{cursor:default;pointer-events:none}[data-ultra="1"] .hz-tube{opacity:.42}
+
+/* ---- 额度 ---- */
+.hz-qh{display:flex;align-items:baseline;gap:9px;font-size:15px;color:var(--hz-strong);white-space:nowrap}.hz-qh b{font-weight:500}.hz-qh small{font-size:12px;color:var(--hz-muted);overflow:hidden;text-overflow:ellipsis}
+.hz-qh .use{margin-left:auto;font-size:12px;color:var(--hz-dim)}.hz-qh .use[data-on="1"]{color:var(--hz-link)}
+.hz-tabs{display:flex;gap:2px;margin:10px -6px 0;overflow-x:auto;scrollbar-width:none}.hz-tabs button{position:relative;display:flex;align-items:center;gap:6px;height:32px;padding:0 9px;border:0;border-radius:9px;background:none;font:12.5px/1 inherit;font-family:inherit;color:var(--hz-muted);cursor:pointer;flex:none}
+.hz-tabs svg{width:14px;height:14px;display:block;opacity:.7}.hz-tabs button:hover{color:var(--hz-strong)}.hz-tabs [aria-selected=true]{color:var(--hz-strong);background:color-mix(in srgb,var(--hz-ink) 11%,transparent)}.hz-tabs [aria-selected=true] svg{opacity:1}
+.hz-tabs [data-current="1"]::after{content:"";position:absolute;left:10px;right:10px;bottom:2px;height:1.5px;border-radius:2px;background:var(--hz-g1)}
+:is(.hz-tabs button,.hz-foot .go,.hz-note.go):focus-visible{outline:2px solid var(--hz-focus);outline-offset:-2px}
+.hz-q{display:flex;align-items:center;gap:22px;margin:14px 0 14px}.hz-rings{position:relative;flex:none;width:172px;height:172px}.hz-rings canvas{display:block}
+.hz-rings .core{position:absolute;inset:0;display:grid;place-items:center}.hz-rings .core::before{content:"";position:absolute;inset:38px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--hz-g1) 34%,transparent),color-mix(in srgb,var(--hz-g2) 12%,transparent) 45%,transparent 68%)}.hz-rings .core svg{position:relative}
+.hz-q[data-idle="1"] .hz-rings{opacity:.72}.hz-q[data-idle="1"] .core::before{opacity:.35}
+.hz-leg{display:grid;gap:18px;min-width:0}.hz-leg .hz-num{font-size:38px}.hz-leg .txt{font-size:29px}.hz-leg .none{color:var(--hz-dim)}.hz-leg .hz-tri{margin-left:7px}.hz-leg p{margin:6px 0 0;font-size:13px;line-height:1.45;color:var(--hz-fg)}.hz-leg small{display:block;font-size:12px;color:var(--hz-muted)}
+.hz-leg [data-bad="1"] :is(.hz-num,p){color:var(--hz-bad)}.hz-leg [data-bad="1"] :is(u,small){color:color-mix(in srgb,var(--hz-bad) 70%,var(--hz-muted))}
+.hz-note{display:block;width:100%;margin:0 0 12px;padding:8px 11px;border:0;border-radius:10px;text-align:left;font:12.5px/1.5 inherit;font-family:inherit;color:var(--hz-fg);background:color-mix(in srgb,var(--hz-ink) 8%,transparent)}.hz-note.go{cursor:pointer;color:var(--hz-link)}.hz-note.go:hover{background:color-mix(in srgb,var(--hz-ink) 14%,transparent)}
+.hz-foot .led{display:inline-block;vertical-align:1px;margin-right:3px}
+.hz-rings>small{position:absolute;left:0;right:0;top:100%;margin-top:2px;text-align:center;font-size:11.5px;color:var(--hz-muted)}
+/* 弹窗装不下要滚时，底下这行钉住 */
+[data-over="1"] .hz-foot{position:sticky;bottom:-11px;margin-bottom:-11px;padding-bottom:11px;background:var(--hz-panel)}.hz-q[data-mode=balance]{margin-bottom:30px}
+.hz-foot{display:flex;align-items:center;gap:14px;margin-top:12px;padding-top:9px;border-top:1px solid var(--hz-line);font-size:12px;color:var(--hz-muted)}.hz-foot .go{margin-left:auto;padding:3px 6px;margin-right:-6px;border:0;border-radius:6px;background:none;font:inherit;color:var(--hz-link);cursor:pointer}.hz-foot .go[aria-busy]{color:var(--hz-dim);cursor:progress}
+@media (prefers-reduced-motion:reduce){.hz-layer *,.hz-tube *{transition-duration:1ms!important}.hz-star::after,.hz-stop2::after{animation-duration:6s!important}}

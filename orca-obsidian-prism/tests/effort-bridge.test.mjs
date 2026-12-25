@@ -437,7 +437,10 @@ function createBridgeHarness({ modelLabel, modelValue, choices, currentValue }) 
   doc.defaultView = ctx;
 
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(SRC_DIR + 'i18n.js', 'utf8'), ctx, { filename: 'i18n.js' });
   vm.runInContext(fs.readFileSync(SRC_DIR + 'orca-host-bridge.js', 'utf8'), ctx, { filename: 'orca-host-bridge.js' });
+  // 与 bundle-manifest 保持一致：v1.0.9 起 model-sync-helper.js 必须先于 upstream-client.js 加载（工厂执行时读取 __agPrismModelSync）
+  vm.runInContext(fs.readFileSync(VENDOR_DIR + 'effort-slider/model-sync-helper.js', 'utf8'), ctx, { filename: 'model-sync-helper.js' });
   vm.runInContext(fs.readFileSync(VENDOR_DIR + 'effort-slider/upstream-client.js', 'utf8'), ctx, { filename: 'upstream-client.js' });
 
   // 注入轻量切面水晶条替身 + 覆盖读/提交 Fiber 状态，确保单测只测桥接契约与 DOM 挂载
@@ -798,4 +801,94 @@ test('CSS 契约：精准隐藏原生推理控件与解除视口裁切，绝不�
     /\[data-orca-prism-native-effort-host="1"\]\s*>\s*:not\(\[data-orca-prism-effort-slot="1"\]\)/,
     '不得保留会误隐右侧 Ultracode / 快速 按钮的通配子元素隐藏规则'
   );
+});
+
+test('推理强度弹层弹簧动画结束后派发 v1.0.9 输入区几何失效事件（对齐上游 onComposerGeomChange）', async () => {
+  const h = createBridgeHarness({
+    modelLabel: 'Gemini 4 Neon',
+    modelValue: 'gemini-4-neon',
+    choices: [
+      { value: 'low', label: 'Low' },
+      { value: 'medium', label: 'Medium' },
+      { value: 'high', label: 'High' },
+    ],
+    currentValue: 'high',
+  });
+  assert.equal(typeof h.ctx.__agPrismModelSync?.findOpenPanel, 'function', 'harness 须按清单顺序加载 model-sync-helper');
+  const reasons = [];
+  const springs = [];
+  let release = null;
+  h.ctx.__agMotionEngine = {
+    spring(el, frames, opts) {
+      springs.push({ id: el.id, opts });
+      return { finished: new Promise((resolve) => { release = resolve; }) };
+    },
+  };
+  h.ctx.__orcaPrismHostBridge.notifyComposerGeomDirty = (reason) => reasons.push(reason);
+
+  assert.equal(h.bridge.openPopover(null), true);
+  assert.equal(springs.length, 1);
+  assert.equal(springs[0].id, 'orca-prism-effort-popover');
+  assert.deepEqual(reasons, [], '动画进行中不得提前派发');
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reasons, ['effort-popover-open']);
+
+  // 动画结束前已关闭弹层时不再派发
+  h.bridge.closePopover?.();
+  h.bridge.openPopover(null);
+  h.bridge.closePopover?.();
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reasons, ['effort-popover-open']);
+});
+
+test('兼容新版 Orca「搜索所有模型和智能体…」占位符与外层 h-[38px] 固定高度容器防裁切', () => {
+  for (const placeholder of ['搜索所有模型和智能体…', 'Search all models and agents…']) {
+    const h = createBridgeHarness({
+      modelLabel: 'Gemini 4 Neon',
+      modelValue: 'gemini-4-neon',
+      choices: [
+        { value: 'low', label: 'Low' },
+        { value: 'medium', label: 'Medium' },
+        { value: 'high', label: 'High' },
+        { value: 'xhigh', label: 'Extra' },
+      ],
+      currentValue: 'xhigh',
+    });
+
+    const ui = buildNewOrcaDialog(h.doc, { withToggles: false });
+    const searchInput = ui.dlg.querySelector('input');
+    searchInput.setAttribute('placeholder', placeholder);
+    searchInput.setAttribute('aria-label', placeholder);
+
+    // 复刻新版 Orca 实机 DOM：外层固定高度容器 flex h-[38px] 包裹 --option-rows-height 视口
+    const outerBar = h.doc.createElement('div');
+    outerBar.className = 'flex h-[38px] shrink-0 flex-col justify-center border-t border-border px-2.5';
+    const flexRow = h.doc.createElement('div');
+    flexRow.className = 'flex min-w-0 items-center';
+    const flexGrow = h.doc.createElement('div');
+    flexGrow.className = 'min-w-0 flex-1';
+    ui.dlg.removeChild(ui.viewport);
+    flexGrow.appendChild(ui.viewport);
+    flexRow.appendChild(flexGrow);
+    outerBar.appendChild(flexRow);
+    ui.dlg.appendChild(outerBar);
+    h.doc.body.appendChild(ui.dlg);
+
+    h.bridge.sync();
+
+    assert.equal(h.bridge.getDebugState().nativeEnhanced, true, '须识别新版占位符: ' + placeholder);
+    assert.equal(h.bridge.getDebugState().nativeMode, 'slider');
+    assert.equal(ui.viewport.getAttribute('data-orca-prism-native-viewport'), '1', '内层 --option-rows-height 视口须解除裁切');
+    assert.equal(outerBar.getAttribute('data-orca-prism-native-viewport'), '1', '外层 h-[38px] 固定高度容器须解除高度截断');
+    assert.equal(ui.effortWrap.getAttribute('data-orca-prism-native-effort-control'), '1');
+
+    // 关闭开关时全部标记必须彻底清理
+    h.config.effortSlider = false;
+    h.bridge.sync();
+    assert.equal(ui.viewport.hasAttribute('data-orca-prism-native-viewport'), false);
+    assert.equal(outerBar.hasAttribute('data-orca-prism-native-viewport'), false);
+    assert.equal(h.bridge.getDebugState().nativeEnhanced, false);
+  }
 });

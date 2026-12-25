@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>烘静帧</title><body style="background:#04060f"><script>
+/* 小型离线渲染器：片元着色器里做光线追踪，多次抖动取平均，导出带透明度的 WebP。
+ * 产物是静帧，界面里不跑这段代码，所以不费电。 */
+const HEAD = `#version 300 es
+precision highp float;precision highp int;
+uniform vec2 uRes;uniform float uSeed;uniform vec4 uA,uB;out vec4 frag;
+#define PI 3.14159265
+float h1(float n){return fract(sin(n*127.1+311.7)*43758.5453);}
+float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+vec3 h3(float n){return vec3(h1(n),h1(n+17.3),h1(n+41.9));}
+float ss(float a,float b,float x){return smoothstep(a,b,x);}
+const vec3 G1=vec3(.212,.768,1.),G2=vec3(.386,.258,1.),G3=vec3(.904,.168,.468),AM=vec3(1.,.47,.10);
+/* 棚灯：暗蓝屋子，头顶一条冷白主灯，左青右紫两条侧灯，背后一点粉 */
+vec3 env(vec3 d){
+  vec3 c=mix(vec3(.004,.006,.014),vec3(.022,.030,.060),ss(-.6,.9,d.y));
+  float a=atan(d.x,d.z);
+  c+=vec3(3.2,3.5,4.1)*ss(.82,.93,d.y)*ss(.55,.25,abs(d.x));
+  c+=mix(vec3(1),G1,.72)*4.4*ss(.17,.03,abs(a+1.22))*ss(-.35,-.1,d.y)*ss(.80,.55,d.y);
+  c+=mix(vec3(1),G2,.80)*4.2*ss(.19,.03,abs(a-1.28))*ss(-.45,-.1,d.y)*ss(.75,.5,d.y);
+  c+=vec3(2.6,2.9,3.5)*ss(.055,.012,abs(a+.40))*ss(.02,.16,d.y)*ss(.72,.5,d.y);
+  c+=vec3(1.0,1.1,1.5)*ss(.035,.008,abs(a-.52))*ss(.02,.16,d.y)*ss(.6,.4,d.y);
+  c+=G3*.38*ss(.16,.03,abs(abs(a)-2.7))*ss(-.2,.05,d.y)*ss(.4,.2,d.y);
+  c+=vec3(.045,.062,.115)*ss(.22,.0,abs(d.y+.12));
+  c+=mix(vec3(1),G2,.5)*.9*ss(.10,.02,abs(abs(a)-2.05))*ss(-.5,-.2,d.y)*ss(.6,.4,d.y);c+=mix(vec3(1),G1,.6)*1.1*ss(.06,.01,abs(a-2.62))*ss(-.6,-.2,d.y)*ss(.6,.4,d.y);
+  return c;}
+`;
+const VS = `#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
+const TONE = `#version 300 es
+precision highp float;uniform sampler2D T;uniform float uN,uExp;out vec4 o;
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+void main(){vec4 v=texelFetch(T,ivec2(gl_FragCoord.xy),0)/uN;float a=clamp(v.a,0.,1.);vec3 c=v.rgb*uExp;
+ c=pow(aces(c),vec3(1./2.2));/* 发光也要有透明度：取颜色最亮的通道兜底 */
+ a=max(a,max(c.r,max(c.g,c.b)));o=vec4(min(c,vec3(a)),a);}`;
+window.bake = async ({ frag, w, h, spp = 16, a = [0,0,0,0], b = [0,0,0,0], exp = 1, type = 'image/webp', q = .9, budget = 50000 }) => {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
+  gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_float_blend');
+  const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(x)); gl.attachShader(p, x); } gl.linkProgram(p); return p; };
+  const P = prog(VS, HEAD + frag), Q = prog(VS, TONE), tex = gl.createTexture(), fb = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(P); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const U = n => gl.getUniformLocation(P, n); gl.uniform2f(U('uRes'), w, h); gl.uniform4fv(U('uA'), a); gl.uniform4fv(U('uB'), b);
+  const t0 = performance.now(); let n = 0;
+  for (; n < spp && performance.now() - t0 < budget; n++) { gl.uniform1f(U('uSeed'), n + .5); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4)); await new Promise(r => setTimeout(r)); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.BLEND); gl.useProgram(Q); gl.uniform1f(gl.getUniformLocation(Q, 'uN'), n); gl.uniform1f(gl.getUniformLocation(Q, 'uExp'), exp); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const url = cv.toDataURL(type, q); gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return { url, n, ms: Math.round(performance.now() - t0) };
+};
+</script>

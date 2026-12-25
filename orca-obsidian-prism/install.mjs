@@ -6,7 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { listOrcaPages, readOrcaCdpPort } from './src/cdp-client.mjs';
 import { DAEMON_SCRIPT, DAEMON_VERSION, isProcessAlive, readDaemonInfo } from './src/daemon.mjs';
-import { patchOrcaShortcuts, POWERSHELL_UTF8, resolveStartupVbsPath } from './src/shortcuts.mjs';
+import { say, sayError, tr, useSystemLanguage } from './src/i18n-node.mjs';
+import { manualLaunchHint, patchOrcaShortcuts, POWERSHELL_UTF8, resolveStartupVbsPath } from './src/shortcuts.mjs';
 import { stopDaemonByPidFile } from './uninstall.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,7 +78,7 @@ async function ensureDaemonRunning() {
   const running = readDaemonInfo();
   if (running && isProcessAlive(running.pid)) {
     if (running.version === DAEMON_VERSION) {
-      console.log('  [ok] Prism 守护进程 v' + running.version + ' 已在运行 (PID=' + running.pid + ')');
+      say('  [ok] Prism 守护进程 v' + running.version + ' 已在运行 (PID=' + running.pid + ')');
       return;
     }
     const stopped = stopDaemonByPidFile();
@@ -85,7 +86,7 @@ async function ensureDaemonRunning() {
       throw new Error('无法核验或停止旧 Prism 守护进程 (PID=' + running.pid + ')');
     }
     await waitForDaemonState(() => !isProcessAlive(running.pid), '旧 Prism 守护进程退出超时');
-    console.log('  [ok] 旧 Prism 守护进程已退出 (PID=' + running.pid + ')');
+    say('  [ok] 旧 Prism 守护进程已退出 (PID=' + running.pid + ')');
   }
 
   const pid = startDaemonBackground();
@@ -93,39 +94,52 @@ async function ensureDaemonRunning() {
     const info = readDaemonInfo();
     return info?.pid === pid && info.version === DAEMON_VERSION && isProcessAlive(pid);
   }, 'Prism 守护进程未成功登记启动状态');
-  console.log('  [ok] Prism 守护进程 v' + DAEMON_VERSION + ' 已启动 (PID=' + pid + ')');
+  say('  [ok] Prism 守护进程 v' + DAEMON_VERSION + ' 已启动 (PID=' + pid + ')');
 }
 
 async function main() {
-  console.log('=== 1. 为 Orca 快捷方式配置本地调试端口 (--remote-debugging-port=0) ===');
-  const patched = patchOrcaShortcuts();
+  const windows = process.platform === 'win32';
+  say('=== 1. 为 Orca 快捷方式配置本地调试端口 (--remote-debugging-port=0) ===');
+  const patched = windows ? patchOrcaShortcuts() : [];
   for (const item of patched) {
     console.log(`  [${item.status}] ${item.path}`);
   }
+  if (!windows) say('  [跳过] 只有 Windows 会改快捷方式，这里需要你自己带参数打开 Orca（见最后一步）');
+  else if (!patched.length) say('  [注意] 没找到 Orca 的快捷方式，需要你自己带参数打开 Orca（见最后一步）');
 
   if (!process.argv.includes('--no-startup')) {
-    console.log('\n=== 2. 配置开机静默守护自启 ===');
+    say('\n=== 2. 配置开机静默守护自启 ===');
     const vbs = writeStartupVbs();
-    if (vbs) console.log(`  [ok] 已写入自启脚本: ${vbs}`);
+    console.log(vbs ? tr('  [ok] 已写入自启脚本: {0}', vbs) : tr('  [跳过] 只有 Windows 会写自启脚本；重启电脑后再运行一次本命令即可'));
   }
 
-  console.log('\n=== 3. 启动后台光学皮肤守护进程 ===');
+  say('\n=== 3. 启动后台光学皮肤守护进程 ===');
   await ensureDaemonRunning();
 
   const port = readOrcaCdpPort();
   const pages = port ? await listOrcaPages(port).catch(() => null) : null;
   if (pages) {
-    console.log(`\n[✓] Orca 本地调试端口可达 (${port})，可注入窗口 ${pages.length} 个。`);
+    say(`\n[✓] Orca 本地调试端口可达 (${port})，可注入窗口 ${pages.length} 个。`);
   } else {
-    console.log('\n[!] 当前运行的 Orca 尚未开启本地调试端口。');
-    console.log('    请关闭当前 Orca 后通过桌面/任务栏快捷方式重新打开以启用调试端口。');
+    say('\n[!] 当前运行的 Orca 尚未开启本地调试端口。');
+    if (patched.length) {
+      say('    等 Orca 里的任务跑完，完全退出它，再从桌面或任务栏的快捷方式打开，外观会自动出现。');
+    } else {
+      say('    等 Orca 里的任务跑完，完全退出它，再用这条命令打开，外观会自动出现：');
+      console.log('    ' + tr(manualLaunchHint()));
+    }
   }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  useSystemLanguage();
+  if (typeof WebSocket !== 'function') {
+    sayError('[error] 需要 Node.js 22 或更新的版本，当前是 ' + process.version + '。请从 https://nodejs.org 更新后重试。');
+    process.exit(1);
+  }
   main().catch((err) => {
     const daemonError = /^(Prism 守护进程|无法核验|旧 Prism)/.test(err?.message);
-    console.error('[error] Prism 安装失败：' + (daemonError ? err.message : '安装步骤未完成'));
+    sayError('[error] Prism 安装失败：' + (daemonError ? err.message : '安装步骤未完成'));
     process.exitCode = 1;
   });
 }

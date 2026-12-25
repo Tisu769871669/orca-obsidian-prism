@@ -10,9 +10,7 @@
 .quota-cache.json
 local.config.json
 
-# 临时目录、实机验收截图与产物
-tmp/
-screenshots/
+# 临时实机验收截图与产物
 tests/artifacts/
 artifacts/
 

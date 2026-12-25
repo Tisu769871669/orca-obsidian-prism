@@ -45,7 +45,7 @@
     };
 
     var MODEL_TRIGGER_TEXT_RE =
-      /(?:gemini|hydrogen|carbon|neon|argon|flash|claude|sonnet|opus|haiku|gpt|openai|o1|o3|o4|codex|orchestrator|编排|调度器)/i;
+      /(?:gemini|hydrogen|helium|carbon|neon|argon|flash|claude|sonnet|opus|haiku|gpt|openai|o1|o3|o4|codex|orchestrator|编排|调度器)/i;
 
     var EXCLUDED_FAMILY_RE =
       /\b(?:orchestrator|claude|anthropic|sonnet|opus|haiku|gpt|openai|codex|deepseek|llama|mistral|qwen)\b|\bo[134](?:-[a-z0-9]+)?\b|编排|调度器/i;
@@ -881,14 +881,20 @@
       return Boolean(node.closest('#' + ROOT_ID + ', .ag-cs-settings-sec, #ag-cs-settings-modal'));
     }
 
+    function isClosedMenuNode(node) {
+      var p = node && node.closest && node.closest('[data-testid="model-selector-panel"],[role="menu"],[role="listbox"]');
+      return Boolean(p && (p.hidden || (p.getAttribute && (p.getAttribute('aria-hidden') === 'true' || p.getAttribute('data-state') === 'closed'))));
+    }
+
+    var TRIGGER_SEL = '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]';
+    var MODEL_ICON_SEL = '[data-testid="model-selector-icon"]';
     function isOwnedDecorationNode(node) {
       if (!node || typeof node !== 'object') return false;
       var cl = node.classList;
-      if (cl && typeof cl.contains === 'function') {
-        if (cl.contains('ag-cs-model-glyph') || cl.contains('ag-pp-mini-keycap')) return true;
-      }
+      if (cl && typeof cl.contains === 'function' && cl.contains('ag-pp-mini-keycap')) return true;
       if (typeof node.getAttribute === 'function') {
-        if (node.getAttribute('data-ag-owned') === '1') return true;
+        var tid = node.getAttribute('data-testid');
+        if (node.getAttribute('data-ag-owned') === '1' || tid === 'model-selector-icon') return true;
       }
       return false;
     }
@@ -945,7 +951,7 @@
         var optsList = [];
         for (var i = 0; i < nodes.length; i += 1) {
           var itemNode = nodes[i];
-          if (!itemNode || isInsideExcludedZoneForMenuScan(itemNode)) continue;
+          if (!itemNode || isInsideExcludedZoneForMenuScan(itemNode) || isClosedMenuNode(itemNode)) continue;
           var txt = typeof itemNode.textContent === 'string' ? itemNode.textContent.replace(/\s+/g, ' ').trim() : '';
           if (!txt) continue;
           var mid =
@@ -1031,12 +1037,10 @@
       if (!btn) return null;
       if (isInsideExcludedZone(btn)) return null;
 
-      if (elementMatches(btn, '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]')) {
+      if (elementMatches(btn, TRIGGER_SEL)) {
         return btn;
       }
-      if (typeof btn.querySelector === 'function' && btn.querySelector('.ag-cs-model-glyph')) {
-        return btn;
-      }
+      if (typeof btn.querySelector === 'function' && btn.querySelector(MODEL_ICON_SEL)) return btn;
       var hasPopup = typeof btn.hasAttribute === 'function' && btn.hasAttribute('aria-haspopup');
       if (hasPopup || isLikelyComposerToolbar(btn)) {
         var labelText = readCleanButtonLabel(btn, true);
@@ -1076,7 +1080,7 @@
 
     function findTriggerWithinScope(scope) {
       if (!scope) return null;
-      var sel = '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]';
+      var sel = TRIGGER_SEL;
       if (
         elementMatches(scope, sel) &&
         !isInsideExcludedZone(scope) &&
@@ -1095,7 +1099,7 @@
           if (!fallback) fallback = cand;
         }
         if (fallback) return fallback;
-        var glyphs = scope.querySelectorAll('.ag-cs-model-glyph');
+        var glyphs = scope.querySelectorAll(MODEL_ICON_SEL);
         for (var j = 0; j < glyphs.length; j += 1) {
           var g = glyphs[j];
           var gBtn = g && typeof g.closest === 'function' ? g.closest('button, [role="button"]') : null;
@@ -1146,7 +1150,7 @@
       var allTriggers = [];
       if (typeof doc.querySelectorAll === 'function') {
         try {
-          var nodes = doc.querySelectorAll('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+          var nodes = doc.querySelectorAll(TRIGGER_SEL);
           for (var i = 0; i < nodes.length; i += 1) {
             var n = nodes[i];
             if (!n || isInsideExcludedZone(n) || isSubagentTriggerNode(n)) continue;
@@ -1175,9 +1179,9 @@
         if (!firstHidden) firstHidden = allTriggers[k];
       }
       if (firstHidden) return firstHidden;
-      var explicit = doc.querySelector('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+      var explicit = doc.querySelector(TRIGGER_SEL);
       if (explicit && !isInsideExcludedZone(explicit)) return explicit;
-      var glyph = doc.querySelector('.ag-cs-model-glyph');
+      var glyph = doc.querySelector(MODEL_ICON_SEL);
       if (glyph && typeof glyph.closest === 'function') {
         var gBtn = glyph.closest('button, [role="button"]');
         if (gBtn && !isInsideExcludedZone(gBtn)) return gBtn;
@@ -1237,11 +1241,11 @@
         if (found.indexOf(btn) === -1) found.push(btn);
       };
       try {
-        var triggers = doc.querySelectorAll('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+        var triggers = doc.querySelectorAll(TRIGGER_SEL);
         for (var i = 0; i < triggers.length; i += 1) {
           pushUnique(triggers[i]);
         }
-        var glyphs = doc.querySelectorAll('.ag-cs-model-glyph');
+        var glyphs = doc.querySelectorAll(MODEL_ICON_SEL);
         for (var j = 0; j < glyphs.length; j += 1) {
           var g = glyphs[j];
           if (g && typeof g.closest === 'function') {
@@ -1292,7 +1296,7 @@
           );
           for (var i = 0; i < items.length; i += 1) {
             var candidate = items[i];
-            if (!candidate || (candidate.classList && candidate.classList.contains('demo-native-item'))) continue;
+            if (!candidate || (candidate.classList && candidate.classList.contains('demo-native-item')) || isClosedMenuNode(candidate)) continue;
             var t = typeof candidate.textContent === 'string' ? candidate.textContent.replace(/\s+/g, ' ').trim() : '';
             if (t === targetOption.label) {
               domTarget = candidate;
@@ -1326,87 +1330,43 @@
     function commitModelOption(ctx, targetOption, doc, onAfterCommit, anchorBtn) {
       if (!targetOption || !targetOption.label) return false;
       var applied = false;
+      function finish(skipDom) {
+        if (!skipDom) triggerDomMenuItemIfPresent(targetOption, doc);
+        var olb = (doc && doc.defaultView && doc.defaultView.__agPeriodicOrchLiveBadge) || (typeof globalThis !== 'undefined' && globalThis.__agPeriodicOrchLiveBadge) || null;
+        if (!olb && typeof require === 'function') { try { olb = require('./orch-live-badge.js'); } catch (e) {} }
+        if (olb && olb.propagateLinkedCommit) olb.propagateLinkedCommit(ctx, targetOption, doc, anchorBtn, { readCtx: readHostModelContext, collectBtns: collectVisibleModelTriggerButtons });
+        if (typeof onAfterCommit === 'function') onAfterCommit(targetOption);
+        return true;
+      }
       try {
-        if (typeof targetOption.onClick === 'function') {
-          targetOption.onClick(targetOption);
-          applied = true;
-        } else if (typeof targetOption.click === 'function' && !targetOption.nodeType) {
-          targetOption.click();
-          applied = true;
-        }
-        if (ctx && typeof ctx.onSelectModel === 'function') {
-          ctx.onSelectModel(targetOption);
-          ctx.selectedModel = targetOption;
-          applied = true;
-        }
+        if (typeof targetOption.onClick === 'function') { targetOption.onClick(targetOption); applied = true; }
+        else if (typeof targetOption.click === 'function' && !targetOption.nodeType) { targetOption.click(); applied = true; }
+        if (ctx && typeof ctx.onSelectModel === 'function') { ctx.onSelectModel(targetOption); ctx.selectedModel = targetOption; applied = true; }
         if (ctx && typeof ctx.setModelConfigByLabelForConversation === 'function') {
           ctx.setModelConfigByLabelForConversation(targetOption.label, ctx.conversationId, true);
           ctx.selectedModel = targetOption;
-          triggerDomMenuItemIfPresent(targetOption, doc);
-          if (typeof onAfterCommit === 'function') onAfterCommit(targetOption);
-          return true;
+          return finish(false);
         }
         if (ctx && typeof ctx.unwrappedSetSelectedModel === 'function') {
-          var paneScope =
-            anchorBtn && typeof anchorBtn.closest === 'function'
-              ? anchorBtn.closest('[data-testid="agent-input-box"], [data-testid="conversation-view"]')
-              : null;
-          var editor =
-            (paneScope && typeof paneScope.querySelector === 'function'
-              ? paneScope.querySelector('[contenteditable="true"]')
-              : null) ||
-            (doc && typeof doc.querySelector === 'function' ? doc.querySelector('[contenteditable="true"]') : null);
-          var prevActive = doc ? doc.activeElement : null;
-          var blockEditorSteal = function (ev) {
-            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-            if (editor && typeof editor.blur === 'function') {
-              try {
-                editor.blur();
-              } catch (e) {}
-            }
-          };
-          if (editor && typeof editor.addEventListener === 'function') {
-            editor.addEventListener('focus', blockEditorSteal, true);
-          }
+          var pSc = anchorBtn && anchorBtn.closest ? anchorBtn.closest('[data-testid="agent-input-box"],[data-testid="conversation-view"]') : null;
+          var ed = (pSc && pSc.querySelector && pSc.querySelector('[contenteditable="true"]')) || (doc && doc.querySelector && doc.querySelector('[contenteditable="true"]')) || null;
+          var prevA = doc ? doc.activeElement : null, blk = function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); try { if (ed && ed.blur) ed.blur(); } catch (e) {} };
+          if (ed && ed.addEventListener) ed.addEventListener('focus', blk, true);
           try {
-            ctx.unwrappedSetSelectedModel(targetOption);
-            ctx.selectedModel = targetOption;
-            if (editor && doc && doc.activeElement === editor && typeof editor.blur === 'function') {
-              try {
-                editor.blur();
-              } catch (e) {}
-              if (prevActive && prevActive !== editor && typeof prevActive.focus === 'function') {
-                try {
-                  prevActive.focus();
-                } catch (e) {}
-              }
-            }
-          } finally {
-            if (editor && typeof editor.removeEventListener === 'function') {
-              editor.removeEventListener('focus', blockEditorSteal, true);
-            }
-          }
-          triggerDomMenuItemIfPresent(targetOption, doc);
-          if (typeof onAfterCommit === 'function') onAfterCommit(targetOption);
-          return true;
+            ctx.unwrappedSetSelectedModel(targetOption); ctx.selectedModel = targetOption;
+            if (ed && doc && doc.activeElement === ed && ed.blur) { try { ed.blur(); } catch (e) {} if (prevA && prevA !== ed && prevA.focus) try { prevA.focus(); } catch (e) {} }
+          } finally { if (ed && ed.removeEventListener) ed.removeEventListener('focus', blk, true); }
+          return finish(false);
         }
         if (ctx && typeof ctx.setCurrentModelConfigByLabel === 'function') {
           ctx.setCurrentModelConfigByLabel(targetOption.label);
           ctx.selectedModel = targetOption;
-          triggerDomMenuItemIfPresent(targetOption, doc);
-          if (typeof onAfterCommit === 'function') onAfterCommit(targetOption);
-          return true;
+          return finish(false);
         }
-        if (triggerDomMenuItemIfPresent(targetOption, doc)) {
-          if (ctx) ctx.selectedModel = targetOption;
-          applied = true;
-        } else if (ctx && ctx._isDomMenuCtx) {
-          ctx.selectedModel = targetOption;
-          applied = true;
-        }
+        if (triggerDomMenuItemIfPresent(targetOption, doc)) { if (ctx) ctx.selectedModel = targetOption; applied = true; }
+        else if (ctx && ctx._isDomMenuCtx) { ctx.selectedModel = targetOption; applied = true; }
       } catch (e) {}
-      if (applied && typeof onAfterCommit === 'function') onAfterCommit(targetOption);
-      return applied;
+      return applied ? finish(true) : false;
     }
 
     function commitOrchestratorPlannerPick(ctx, plannerOpt) {
@@ -1432,9 +1392,8 @@
 
     function formatOrchElementCompactBadge(slotZ, optSlot) {
       var zNum = Number(slotZ) || 6;
-      var sym = optSlot && optSlot.symbol ? String(optSlot.symbol) : zNum === 1 ? 'H' : zNum === 10 ? 'Ne' : zNum === 18 ? 'Ar' : 'C';
-      if (sym.length === 1) return '0·' + zNum + sym;
-      return '0·' + sym;
+      var sym = optSlot && optSlot.symbol ? String(optSlot.symbol) : zNum === 1 ? 'H' : zNum === 2 ? 'He' : zNum === 10 ? 'Ne' : zNum === 18 ? 'Ar' : 'C';
+      return '0·' + zNum + sym;
     }
 
     function resolveAuxTwoLetterBadgeCode(groupIdOrText, fallbackTitle) {

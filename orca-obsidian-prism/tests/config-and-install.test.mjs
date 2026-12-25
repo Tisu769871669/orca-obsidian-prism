@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildStartupVbsContent } from '../install.mjs';
 import { stopDaemonByPidFile } from '../uninstall.mjs';
 import { summarizeCdpError } from '../src/cdp-client.mjs';
-import { buildInjectionBundle, DEFAULT_CONFIG, readConfig, saveConfig } from '../src/daemon.mjs';
+import { buildInjectionBundle, DAEMON_VERSION, DEFAULT_CONFIG, readConfig, saveConfig } from '../src/daemon.mjs';
 import { readLocalConfig } from '../src/local-config.mjs';
 import { CDP_FLAG, findOrcaShortcuts, patchOrcaShortcuts, POWERSHELL_UTF8, restoreOrcaShortcuts } from '../src/shortcuts.mjs';
 
@@ -179,6 +179,17 @@ test('按清单顺序拼接 CSS 和脚本，任意资源或清单更新改变签
   assert.doesNotThrow(() => new vm.Script(buildInjectionBundle({ rootDir: fileURLToPath(new URL('../', import.meta.url)) })));
 });
 
+// 安装程序只在版本号不同时才换掉正在跑的后台程序，漏改一处就会装了等于没装
+test('版本号处处一致', () => {
+  const read = (file) => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+  const { version } = JSON.parse(read('package.json'));
+  assert.equal(DAEMON_VERSION, version);
+  assert.equal(JSON.parse(read('src/bundle-manifest.json')).version, version);
+  assert.ok(read('src/orca-runtime.js').includes("const VERSION = '" + version + "';"));
+  const headings = read('../CHANGELOG.md').match(/^### .*/gm).filter((line) => line.startsWith('### ' + version));
+  assert.equal(headings.length, 2, '更新说明中英两处标题');
+});
+
 test('清单缺失时沿用原版注入顺序', (t) => {
   const dir = tempDir(t);
   for (const name of ['src', 'vendor']) fs.mkdirSync(path.join(dir, name));
@@ -186,6 +197,7 @@ test('清单缺失时沿用原版注入顺序', (t) => {
     fs.writeFileSync(path.join(dir, 'vendor', file + '.js'), 'window.order.push(' + JSON.stringify(file) + ');');
   }
   fs.writeFileSync(path.join(dir, 'src/orca-prism.css'), '.css {}');
+  for (const file of ['i18n-en', 'i18n']) fs.writeFileSync(path.join(dir, 'src', file + '.js'), '');
   fs.writeFileSync(path.join(dir, 'src/orca-runtime.js'), 'window.order.push("runtime");');
   const window = { order: [] };
   vm.runInNewContext(buildInjectionBundle({ rootDir: dir }), { window });
@@ -214,14 +226,14 @@ test('可选本地配置支持安全默认值、文件覆盖、环境变量优�
 
   const cfgPath = path.join(dir, 'local.config.json');
   fs.writeFileSync(cfgPath, JSON.stringify({
-    telemetryEndpoint: 'http://198.51.100.10:18080/api/telemetry/',
+    telemetryEndpoint: 'http://198.51.100.10:18445/api/telemetry/',
     cloudHealthUrl: 'ftp://invalid.example/health',
     cloudLabel: '节点 A',
     cloudHostAliases: ['node-a', '198.51.100.10'],
     localHostAliases: ['workstation'],
   }), 'utf8');
   const fromFile = readLocalConfig({ configPath: cfgPath, env: {} });
-  assert.equal(fromFile.telemetryEndpoint, 'http://198.51.100.10:18080/api/telemetry');
+  assert.equal(fromFile.telemetryEndpoint, 'http://198.51.100.10:18445/api/telemetry');
   assert.equal(fromFile.cloudHealthUrl, '');
   assert.equal(fromFile.cloudLabel, '节点 A');
   assert.deepEqual(fromFile.cloudHostAliases, ['node-a', '198.51.100.10']);
@@ -252,6 +264,34 @@ test('PID 文件仅能停止已核验的守护进程，重复卸载无副作用'
   assert.equal(fs.existsSync(pidPath), false);
 });
 
+test('卸载认得 npm run daemon 用相对路径启动的守护进程，别的目录里的同名脚本不动', {
+  skip: process.platform !== 'linux',
+}, async (t) => {
+  const dir = tempDir(t);
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const pidPath = path.join(dir, 'daemon.pid');
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'daemon.mjs'), 'setInterval(() => {}, 1000)');
+  // 只占位不运行真守护进程：命令行和工作目录一致即可。用预加载脚本把主脚本停住
+  const hold = path.join(dir, 'hold.cjs');
+  fs.writeFileSync(hold, 'process.argv[1] = __filename; setInterval(() => {}, 1000);');
+  const start = async (cwd) => {
+    const child = spawn(process.execPath, ['./src/daemon.mjs'], {
+      cwd, stdio: 'ignore', env: { PATH: process.env.PATH, HOME: dir, NODE_OPTIONS: '--require ' + JSON.stringify(hold) },
+    });
+    t.after(() => child.kill('SIGKILL'));
+    await new Promise((resolve) => child.once('spawn', resolve));
+    fs.writeFileSync(pidPath, JSON.stringify({ pid: child.pid }));
+    return child;
+  };
+  await start(dir);
+  assert.equal(stopDaemonByPidFile(pidPath), false);
+  const own = await start(root);
+  const exited = new Promise((resolve) => own.once('exit', resolve));
+  assert.equal(stopDaemonByPidFile(pidPath), true);
+  await exited;
+});
+
 test('发现桌面、开始菜单及两个固定位置的 Orca 快捷方式', (t) => {
   const home = tempDir(t);
   const appData = path.join(home, 'AppData', 'Roaming');
@@ -266,7 +306,12 @@ test('发现桌面、开始菜单及两个固定位置的 Orca 快捷方式', (t
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '');
   }
-  assert.deepEqual(findOrcaShortcuts({ home, appData }), existing);
+  assert.deepEqual(findOrcaShortcuts({ home, appData, oneDrive: '' }), existing);
+  const oneDrive = path.join(home, 'OneDrive');
+  const synced = path.join(oneDrive, '桌面', 'Orca.lnk');
+  fs.mkdirSync(path.dirname(synced), { recursive: true });
+  fs.writeFileSync(synced, '');
+  assert.deepEqual(new Set(findOrcaShortcuts({ home, appData, oneDrive })), new Set([...existing, synced]));
 });
 
 test('CDP 异常首行保留故障摘要，并隐藏敏感内容与堆栈', () => {

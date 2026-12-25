@@ -55,35 +55,57 @@ export function readOrcaCdpPort() {
  */
 export function isEligibleOrcaPage(target) {
   if (!target || target.type !== 'page' || !target.webSocketDebuggerUrl) return false;
-  const url = String(target.url || '').trim();
-  const title = String(target.title || '').trim();
-  if (!url) return false;
-  const low = url.toLowerCase();
-  if (
-    low.startsWith('devtools://') ||
-    low.startsWith('data:') ||
-    low.startsWith('about:') ||
-    low.startsWith('chrome:') ||
-    low.startsWith('chrome-extension:') ||
-    low.startsWith('orca-plugin-frame:') ||
-    low.startsWith('blob:')
-  ) {
-    return false;
+  let url;
+  try { url = new URL(target.url); } catch { return false; }
+  if (url.username || url.password) return false;
+  // desktopRendererHtmlPath 与 app-window-factory 的三种入口，查询参数与片段不参与匹配。
+  if (url.protocol === 'file:') {
+    return !url.host && /\/out\/renderer\/(index|space|popout)\.html$/.test(url.pathname);
   }
-  // Orca 主窗口通常以 file://.../out/renderer/index.html 或 http://127.0.0.1 加载
-  if (low.includes('index.html') || low.includes('space.html') || low.includes('popout.html')) {
-    return true;
-  }
-  if (/\borca\b/i.test(title) || low.includes('/renderer/')) {
-    return true;
-  }
-  return false;
+  return ['http:', 'https:'].includes(url.protocol)
+    && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    && /^\/(?:(index|space|popout)\.html)?$/.test(url.pathname);
+}
+
+// 安装版的页面都在 app.asar 里，只有 Orca 自己打得开，网址就足够确认；不能让整个外观押在一个接口名上。
+export const isPackagedOrcaEntry = (entry) => /^file:\/\/\/.*\/app\.asar\/out\/renderer\/(index|space|popout)\.html$/.test(entry);
+
+// 列表和执行之间可能换页。每一次注入、推送、拆除都在同一条脚本内核对当前文档。
+// 开发版根路径很常见，额外确认桌面预加载接口，避免普通本机网页收到数据。
+export function guardRendererScript(target, script) {
+  if (!isEligibleOrcaPage(target)) throw new Error('非 Orca 渲染入口');
+  // 比较完整的规范化入口，避免只看 host 时遗漏导航后新增的 URL 用户信息。
+  const entry = new URL(target.url).href.split(/[?#]/, 1)[0];
+  const check = 'location.href.split(/[?#]/, 1)[0] === ' + JSON.stringify(entry)
+    + (isPackagedOrcaEntry(entry) ? '' : ' && typeof window.api?.runtime?.subscribe === "function"');
+  // 重载期间预加载接口可能尚未就绪。仍然阻止脚本执行，让守护进程短暂退避重试。
+  return 'if (!(' + check + ')) throw new Error(typeof document !== "undefined" && document.readyState === "loading"'
+    + ' ? "PRISM_RENDERER_LOADING" : "PRISM_RENDERER_CHANGED");\n' + script;
+}
+
+export function createRejectionReporter(log) {
+  const seen = new Set();
+  return (target) => {
+    if (target?.type !== 'page') return;
+    let url;
+    try { url = new URL(target.url); } catch { return; }
+    const file = url.pathname.split('/').pop();
+    if (!/\borca\b/i.test(target.title || '') && !/\/renderer\/|\/(index|space|popout)\.html$/i.test(url.pathname)) return;
+    // 非文件型协议可能把整个页面或参数放在 pathname 中。
+    const name = /^[a-z0-9._-]{1,64}\.html$/i.test(file) ? file : '(无入口文件)';
+    const key = [target.id || target.targetId, url.protocol, name].join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (seen.size > 128) seen.delete(seen.values().next().value);
+    log('[warn] 跳过非 Orca 渲染页 ' + url.protocol + ' ' + name
+      + (isEligibleOrcaPage({ webSocketDebuggerUrl: 'ws', ...target }) ? '（已离开该页，或页面没有 window.api.runtime.subscribe）' : ''));
+  };
 }
 
 /**
  * 拉取 Orca 当前所有可注入的渲染窗口列表
  */
-export async function listOrcaPages(port) {
+export async function listOrcaPages(port, onRejected) {
   const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(2000),
   }).catch((err) => {
@@ -93,7 +115,22 @@ export async function listOrcaPages(port) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const targets = await res.json();
   if (!Array.isArray(targets)) throw new Error('Orca 本地调试端口未返回 CDP 页面列表');
-  return targets.filter(isEligibleOrcaPage);
+  return targets.filter((target) => {
+    if (isEligibleOrcaPage(target)) return true;
+    onRejected?.(target);
+    return false;
+  });
+}
+
+/**
+ * 读取浏览器级调试端点（用于订阅窗口新建 / 重载 / 关闭事件）
+ */
+export async function readBrowserEndpoint(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const url = (await res.json())?.webSocketDebuggerUrl;
+  if (typeof url !== 'string' || !/^ws:\/\/(?:127\.0\.0\.1|localhost):/.test(url)) throw new Error('本地调试端口未提供浏览器级端点');
+  return url;
 }
 
 /**

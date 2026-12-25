@@ -20,6 +20,7 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
+  const { tr, later } = globalThis.__orcaPrismI18n;
 
   // 切换会话后的「同步中」宽限期：新会话数据尚未到达时优先展示同步态，而不是武断的「—」
   const DEFAULT_SETTLE_MS = 1600;
@@ -326,21 +327,21 @@
     const label = cleanString(pool?.label, 48) || tabLabel;
 
     if (id === 'gemini') {
-      return { id, kind, tabLabel, family: 'gemini', channel: 'agy', badge: '共享额度', displayName: 'Gemini · AGY', tooltip: 'Antigravity（AGY 渠道）内置 Gemini 模型共享额度（5h / 周窗口）' };
+      return { id, kind, tabLabel, family: 'gemini', channel: 'agy', badge: tr('共享额度'), displayName: 'Gemini · AGY', tooltip: tr('Antigravity（AGY 渠道）内置 Gemini 模型共享额度（5h / 周窗口）') };
     }
     if (id === 'claude') {
-      return { id, kind, tabLabel, family: 'claude', channel: 'agy', badge: '共享额度', displayName: 'Claude · AGY', tooltip: 'Antigravity（AGY 渠道）内置 Claude & GPT 共享额度（非 Claude 官方订阅）' };
+      return { id, kind, tabLabel, family: 'claude', channel: 'agy', badge: tr('共享额度'), displayName: 'Claude · AGY', tooltip: tr('Antigravity（AGY 渠道）内置 Claude & GPT 共享额度（非 Claude 官方订阅）') };
     }
     if (id === 'codex') {
-      return { id, kind, tabLabel, family: 'codex', channel: 'chatgpt', badge: 'ChatGPT 订阅', displayName: 'Codex', tooltip: 'Codex / ChatGPT 订阅 5h 与周窗口额度' };
+      return { id, kind, tabLabel, family: 'codex', channel: 'chatgpt', badge: tr('ChatGPT 订阅'), displayName: 'Codex', tooltip: tr('Codex / ChatGPT 订阅 5h 与周窗口额度') };
     }
     if (id === CC_PRO_POOL_ID || id === LEGACY_CC_PRO_POOL_ID) {
-      return { id, kind, tabLabel, family: 'claude', channel: 'official', badge: '官方订阅', displayName: 'Claude Code Pro', tooltip: 'Claude 官方订阅（Claude Code）5h 与周窗口额度' };
+      return { id, kind, tabLabel, family: 'claude', channel: 'official', badge: tr('官方订阅'), displayName: 'Claude Code Pro', tooltip: tr('Claude 官方订阅（Claude Code）5h 与周窗口额度') };
     }
     if (kind === 'balance') {
-      return { id, kind, tabLabel, family: 'api', channel: 'api', badge: 'API 余额', displayName: label, tooltip: `${label} · Magpie API 按量余额与 7 日实扣` };
+      return { id, kind, tabLabel, family: 'api', channel: 'api', badge: tr('API 余额'), displayName: label, tooltip: tr('{0} · Magpie API 按量余额与 7 日实扣', label) };
     }
-    return { id, kind, tabLabel, family: 'other', channel: 'magpie', badge: 'Magpie 订阅', displayName: label, tooltip: `${label} · Magpie 订阅窗口额度` };
+    return { id, kind, tabLabel, family: 'other', channel: 'magpie', badge: tr('Magpie 订阅'), displayName: label, tooltip: tr('{0} · Magpie 订阅窗口额度', label) };
   }
 
   function isValidIsoString(value) {
@@ -459,14 +460,14 @@
   // 4. 会话阶段分类（加载 / 同步 / 待首轮 / 首轮进行中 / 远端未收录 / 本机待写入 / 已匹配）
   // ---------------------------------------------------------------------------
   const PHASE_META = {
-    matched: { short: '', label: '已匹配本会话', hint: '', tone: 'ok' },
-    switching: { short: '同步中', label: '切换会话 · 同步中…', hint: '正在载入当前会话的统计数据', tone: 'pending' },
-    blank: { short: '待首轮', label: '新会话 · 暂未产生首轮统计', hint: '发送首条消息并完成回复后自动统计', tone: 'idle' },
-    working: { short: '统计中', label: '回复生成中 · 本轮结束后统计', hint: '本轮回复结束后自动刷新缓存命中与上下文统计', tone: 'pending' },
-    'remote-syncing': { short: '同步中', label: '远端会话 · 云端同步中…', hint: '已请求云端同步本会话统计，完成后自动显示', tone: 'pending' },
-    'remote-unmatched': { short: '未收录', label: '远端会话 · 云端暂未收录', hint: '云端会话目录尚未包含本会话，守护进程同步后自动显示', tone: 'muted' },
-    'local-pending': { short: '待同步', label: '本机记录 · 等待写入', hint: '本机会话记录写入并被守护进程扫描后自动匹配', tone: 'muted' },
-    detached: { short: '—', label: '未识别当前会话', hint: '未读取到会话身份，切换到具体会话后自动显示', tone: 'muted' },
+    matched: { short: '', label: later('已匹配本会话'), hint: '', tone: 'ok' },
+    switching: { short: later('同步中'), label: later('切换会话 · 同步中…'), hint: later('正在载入当前会话的统计数据'), tone: 'pending' },
+    blank: { short: later('待首轮'), label: later('新会话 · 暂未产生首轮统计'), hint: later('发送首条消息并完成回复后自动统计'), tone: 'idle' },
+    working: { short: later('统计中'), label: later('回复生成中 · 本轮结束后统计'), hint: later('本轮回复结束后自动刷新缓存命中与上下文统计'), tone: 'pending' },
+    'remote-syncing': { short: later('同步中'), label: later('远端会话 · 云端同步中…'), hint: later('已请求云端同步本会话统计，完成后自动显示'), tone: 'pending' },
+    'remote-unmatched': { short: later('未收录'), label: later('远端会话 · 云端暂未收录'), hint: later('云端会话目录尚未包含本会话，守护进程同步后自动显示'), tone: 'muted' },
+    'local-pending': { short: later('待同步'), label: later('本机记录 · 等待写入'), hint: later('本机会话记录写入并被守护进程扫描后自动匹配'), tone: 'muted' },
+    detached: { short: '—', label: later('未识别当前会话'), hint: later('未读取到会话身份，切换到具体会话后自动显示'), tone: 'muted' },
   };
 
   function classifySessionPhase({
@@ -487,7 +488,7 @@
 
     if (settling && phase !== 'matched' && phase !== 'working') phase = 'switching';
     const meta = PHASE_META[phase] || PHASE_META.detached;
-    return { phase, ...meta };
+    return { phase, short: tr(meta.short), label: tr(meta.label), hint: tr(meta.hint), tone: meta.tone };
   }
 
   /**
@@ -528,15 +529,15 @@
     else if (working) state = 'waiting';
     else if (tps !== null) state = 'last';
 
-    let sourceLabel = '待机';
-    if (source === 'daemon') sourceLabel = '守护进程 · 本会话';
+    let sourceLabel = tr('待机');
+    if (source === 'daemon') sourceLabel = tr('守护进程 · 本会话');
     else if (source !== 'idle') {
       sourceLabel = typeof formatSourceLabel === 'function'
         ? formatSourceLabel(meta)
         : source === 'protocol'
-        ? '协议直采'
-        : '实时观测 (估算)';
-    } else if (working) sourceLabel = '等待首字';
+        ? tr('协议直采')
+        : tr('实时观测 (估算)');
+    } else if (working) sourceLabel = tr('等待首字');
 
     return {
       tps,
@@ -552,21 +553,21 @@
   }
 
   function buildSpeedView(speed, { cloudAvgTps = null, cloudAvgTtftSec = null } = {}) {
-    const sp = speed || { tps: null, state: 'idle', source: 'idle', sourceLabel: '待机' };
+    const sp = speed || { tps: null, state: 'idle', source: 'idle', sourceLabel: tr('待机') };
     const tpsText = positiveOrNull(sp.tps) !== null ? `${sp.tps.toFixed(1)} tok/s` : null;
     const chip =
       sp.state === 'waiting'
-        ? { state: 'waiting', value: null, text: '生成中' }
+        ? { state: 'waiting', value: null, text: tr('生成中') }
         : tpsText
         ? { state: sp.state === 'live' ? 'live' : 'last', value: sp.tps.toFixed(1), text: tpsText }
-        : { state: 'idle', value: null, text: '待机' };
+        : { state: 'idle', value: null, text: tr('待机') };
 
     const titleParts = [];
-    if (chip.state === 'live') titleParts.push(`本会话实时速率 ${tpsText}`);
-    else if (chip.state === 'last') titleParts.push(`本会话最近一轮 ${tpsText}`);
-    else if (chip.state === 'waiting') titleParts.push('本会话生成中，等待首字统计');
-    else titleParts.push(sp.suppressed ? '已切换模型，等待新模型首轮统计' : '本会话暂无吞吐统计');
-    titleParts.push('点击查看吞吐速率与首字延迟');
+    if (chip.state === 'live') titleParts.push(tr('本会话实时速率 {0}', tpsText));
+    else if (chip.state === 'last') titleParts.push(tr('本会话最近一轮 {0}', tpsText));
+    else if (chip.state === 'waiting') titleParts.push(tr('本会话生成中，等待首字统计'));
+    else titleParts.push(sp.suppressed ? tr('已切换模型，等待新模型首轮统计') : tr('本会话暂无吞吐统计'));
+    titleParts.push(tr('点击查看吞吐速率与首字延迟'));
 
     const cloudTps = positiveOrNull(cloudAvgTps);
     const cloudTtft = positiveOrNull(cloudAvgTtftSec);
@@ -574,14 +575,14 @@
     if (cloudTps !== null || cloudTtft !== null) {
       const parts = [];
       if (cloudTps !== null) parts.push(`${cloudTps.toFixed(1)} tok/s`);
-      if (cloudTtft !== null) parts.push(`首字 ${cloudTtft.toFixed(2)}s`);
-      cloudNote = `今日全渠道均值 ${parts.join(' · ')}（非本会话，仅供参考）`;
+      if (cloudTtft !== null) parts.push(tr('首字 {0}s', cloudTtft.toFixed(2)));
+      cloudNote = tr('今日全渠道均值 {0}（非本会话，仅供参考）', parts.join(' · '));
     }
 
     return {
-      chip: { ...chip, title: titleParts.join(' ｜ ') },
-      tpsText: tpsText || (chip.state === 'waiting' ? '生成中' : '待机'),
-      badge: chip.state === 'live' ? '实时' : chip.state === 'last' ? '本会话' : chip.state === 'waiting' ? '生成中' : '待机',
+      chip: { ...chip, title: titleParts.join(tr(' ｜ ')) },
+      tpsText: tpsText || (chip.state === 'waiting' ? tr('生成中') : tr('待机')),
+      badge: chip.state === 'live' ? tr('实时') : chip.state === 'last' ? tr('本会话') : chip.state === 'waiting' ? tr('生成中') : tr('待机'),
       badgeTone: chip.state === 'live' ? 'live' : chip.state === 'last' ? 'ok' : chip.state === 'waiting' ? 'pending' : 'idle',
       cloudNote,
     };
@@ -639,13 +640,13 @@
   }
 
   const DAEMON_CACHE_SOURCE_LABELS = {
-    'local-claude': '本机 Claude',
-    'local-agy': '本机 AGY',
-    'local-codex': '本机 Codex',
-    'cloud-session': '云端会话',
-    cloud: '云端会话',
-    transcript: '本机记录',
-    protocol: '协议直采',
+    'local-claude': later('本机 Claude'),
+    'local-agy': later('本机 AGY'),
+    'local-codex': later('本机 Codex'),
+    'cloud-session': later('云端会话'),
+    cloud: later('云端会话'),
+    transcript: later('本机记录'),
+    protocol: later('协议直采'),
   };
 
   /**
@@ -666,7 +667,7 @@
       scope,
       source: 'daemon-session',
       daemonSource: ext.cacheSource || '',
-      sourceLabel: '本会话',
+      sourceLabel: tr('本会话'),
     };
     if (ext.inputTokens !== null && ext.inputTokens !== undefined) out.inputTokens = ext.inputTokens;
     if (ext.cacheReadTokens !== null && ext.cacheReadTokens !== undefined) out.cacheReadTokens = ext.cacheReadTokens;
@@ -676,8 +677,8 @@
 
   function formatDaemonCacheSource(kv) {
     const turns = Number(kv?.turns) || 0;
-    const suffix = turns > 0 ? ` · ${turns} 轮` : '';
-    const base = DAEMON_CACHE_SOURCE_LABELS[String(kv?.daemonSource || '').toLowerCase()] || '守护进程直采';
+    const suffix = turns > 0 ? tr(' · {0} 轮', turns) : '';
+    const base = tr(DAEMON_CACHE_SOURCE_LABELS[String(kv?.daemonSource || '').toLowerCase()] || later('守护进程直采'));
     return `${base}${suffix}`;
   }
 
@@ -694,36 +695,37 @@
     const sourceText = matched
       ? kv.source === 'daemon-session'
         ? formatDaemonCacheSource(kv)
-        : matchedSourceLabel || '本会话'
+        : matchedSourceLabel || tr('本会话')
       : ph.label;
 
     const chip = matched
-      ? { state: 'value', text: `缓存 ${cum}`, value: cum, title: `本会话缓存命中 ${cum}${last ? ` · 末轮 ${last}` : ''}（${sourceText}）｜ 点击查看详情` }
+      ? { state: 'value', text: tr('缓存 {0}', cum), value: cum, title: tr('本会话缓存命中 {0}{1}（{2}）｜ 点击查看详情', cum, last ? tr(' · 末轮 {0}', last) : '', sourceText) }
       : {
           state: ph.phase === 'switching' || ph.phase === 'remote-syncing' || ph.phase === 'working' ? 'pending' : 'empty',
-          text: `缓存 ${ph.short || '—'}`,
+          text: tr('缓存 {0}', ph.short || '—'),
+          short: ph.short || '—',
           value: null,
-          title: `${ph.label}${ph.hint ? ` ｜ ${ph.hint}` : ''} ｜ 点击查看详情`,
+          title: tr('{0}{1} ｜ 点击查看详情', ph.label, ph.hint ? tr(' ｜ ') + ph.hint : ''),
         };
 
-    let vialKey = kvDisplay?.label || '缓存命中';
+    let vialKey = kvDisplay?.label || tr('缓存命中');
     let vialValue = kvDisplay?.valueText || '—';
     if (matched) {
-      vialKey = '缓存命中 (本会话)';
-      vialValue = last ? `${cum} · 末轮 ${last}` : cum;
+      vialKey = tr('缓存命中 (本会话)');
+      vialValue = last ? tr('{0} · 末轮 {1}', cum, last) : cum;
     } else if (kvDisplay?.source !== 'global-7d') {
       // 非全局兜底的未匹配态：试管行以阶段短语替代生硬的「—」
-      vialKey = '缓存命中 (本会话)';
+      vialKey = tr('缓存命中 (本会话)');
       vialValue = ph.phase === 'detached' ? '—' : ph.label;
     }
 
     const rows = [
-      { key: 'cum', label: '本会话累计', value: cum || '—', muted: !cum },
-      { key: 'last', label: '最近一轮', value: last || '—', muted: !last },
+      { key: 'cum', label: tr('本会话累计'), value: cum || '—', muted: !cum },
+      { key: 'last', label: tr('最近一轮'), value: last || '—', muted: !last },
     ];
-    if (breakdown?.readText) rows.push({ key: 'read', label: '缓存读取', value: breakdown.readText, muted: false });
-    if (breakdown?.creationText) rows.push({ key: 'create', label: '缓存写入', value: breakdown.creationText, muted: false });
-    rows.push({ key: 'source', label: '统计来源', value: sourceText, muted: true });
+    if (breakdown?.readText) rows.push({ key: 'read', label: tr('缓存读取'), value: breakdown.readText, muted: false });
+    if (breakdown?.creationText) rows.push({ key: 'create', label: tr('缓存写入'), value: breakdown.creationText, muted: false });
+    rows.push({ key: 'source', label: tr('统计来源'), value: sourceText, muted: true });
 
     return {
       matched,
@@ -732,12 +734,12 @@
       vialKey,
       vialValue,
       mini: {
-        badge: matched ? '已匹配' : ph.short || '—',
+        badge: matched ? tr('已匹配') : ph.short || '—',
         badgeTone: matched ? 'ok' : ph.tone,
         rows,
         note: matched ? '' : ph.hint,
         reference: !matched && kvDisplay?.source === 'global-7d' && kvDisplay?.valueText
-          ? `全局 7 日均值 ${kvDisplay.valueText}（非本会话，仅供参考）`
+          ? tr('全局 7 日均值 {0}（非本会话，仅供参考）', kvDisplay.valueText)
           : '',
       },
     };
@@ -750,7 +752,7 @@
     const m = String(modelRaw || '').toLowerCase();
     if (/\b(?:claude|opus|sonnet|haiku|fable)\b/.test(m)) return 'claude';
     if (/\b(?:codex|gpt|o1|o3|o4)\b/.test(m)) return 'codex';
-    if (/\b(?:gemini|neon|carbon|hydrogen|argon|orchestrator|flash)\b/.test(m)) return 'gemini';
+    if (/\b(?:gemini|neon|carbon|hydrogen|helium|argon|orchestrator|flash)\b/.test(m)) return 'gemini';
     const a = String(agent || '').toLowerCase();
     if (a.includes('codex') || a.includes('openai')) return 'codex';
     if (a.includes('claude') && !a.includes('antigravity')) return 'claude';
@@ -783,18 +785,18 @@
     const pctNum = hasContextData ? Math.max(0, Math.min(100, Math.round(Number(usedPct) || 0))) : 0;
     const autoLine = positiveOrNull(thresholds?.autoLine);
     const tickPct = autoLine !== null && max > 0 && autoLine < max ? round1((autoLine / max) * 100) : null;
-    const scaleText = `${sc.windowLabel} 窗口${sc.known ? '' : ' · 预估'}`;
+    const scaleText = tr('{0} 窗口{1}', sc.windowLabel, sc.known ? '' : tr(' · 预估'));
     const ph = phase || null;
 
     if (!hasContextData) {
       const emptyLabel =
         ph?.phase === 'working'
-          ? '生成中 · 等待上下文统计'
+          ? tr('生成中 · 等待上下文统计')
           : ph?.phase === 'blank'
-          ? '新会话 · 尚未占用上下文'
+          ? tr('新会话 · 尚未占用上下文')
           : ph?.phase === 'switching'
-          ? '切换会话 · 同步中…'
-          : '暂无上下文统计';
+          ? tr('切换会话 · 同步中…')
+          : tr('暂无上下文统计');
       return {
         hasData: false,
         state: 'empty',
@@ -806,8 +808,8 @@
         scaleText,
         scaleKnown: Boolean(sc.known),
         tickPct,
-        tickTitle: tickPct !== null ? `自动压缩线 ${thresholds?.label || `~${formatTokenCount(autoLine)}`}` : '',
-        title: `${emptyLabel}（${scaleText}）｜ 点击展开上下文窗口与实体试管`,
+        tickTitle: tickPct !== null ? tr('自动压缩线 {0}', thresholds?.label || `~${formatTokenCount(autoLine)}`) : '',
+        title: tr('{0}（{1}）｜ 点击展开上下文窗口与实体试管', emptyLabel, scaleText),
       };
     }
 
@@ -816,14 +818,14 @@
       state: pctNum >= 85 ? 'critical' : 'value',
       ringPct: pctNum,
       pctText: `${pctNum}%`,
-      bigText: `${pctNum}% 已用 · ${100 - pctNum}% 剩余`,
+      bigText: tr('{0}% 已用 · {1}% 剩余', pctNum, 100 - pctNum),
       rangeText: `${formatTokenCount(used)} / ${formatTokenCount(max)} tok`,
       shortRange: `${formatTokenCount(used)} / ${formatTokenCount(max)}`,
       scaleText,
       scaleKnown: Boolean(sc.known),
       tickPct,
-      tickTitle: tickPct !== null ? `自动压缩线 ${thresholds?.label || `~${formatTokenCount(autoLine)}`}` : '',
-      title: `上下文已用 ${pctNum}%（${formatTokenCount(used)} / ${formatTokenCount(max)}）｜ 点击展开上下文窗口与实体试管`,
+      tickTitle: tickPct !== null ? tr('自动压缩线 {0}', thresholds?.label || `~${formatTokenCount(autoLine)}`) : '',
+      title: tr('上下文已用 {0}%（{1} / {2}）｜ 点击展开上下文窗口与实体试管', pctNum, formatTokenCount(used), formatTokenCount(max)),
     };
   }
 
@@ -838,34 +840,34 @@
 
   const CC_PRO_STATUS_META = {
     proxy_required: {
-      chipText: '需代理',
-      chipHint: '未配置显式代理（CC Pro 禁止无代理直连）',
-      emptyText: '未配置显式代理（CC Pro 禁止无代理直连），请在本地配置 ccProProxyUrl 或环境变量 HTTPS_PROXY 后点 ↻ 重试',
+      chipText: later('需代理'),
+      chipHint: later('未配置显式代理（CC Pro 禁止无代理直连）'),
+      emptyText: later('未配置显式代理（CC Pro 禁止无代理直连），请在本地配置 ccProProxyUrl 或环境变量 HTTPS_PROXY 后点 ↻ 重试'),
     },
     no_credentials: {
-      chipText: '未登录',
-      chipHint: '未发现有效的 Claude Pro 登录凭证',
-      emptyText: '未发现有效的 Claude Pro 登录凭证，请在 Orca 中完成 Claude Code 登录后点 ↻ 刷新',
+      chipText: later('未登录'),
+      chipHint: later('未发现有效的 Claude Pro 登录凭证'),
+      emptyText: later('未发现有效的 Claude Pro 登录凭证，请在 Orca 中完成 Claude Code 登录后点 ↻ 刷新'),
     },
     token_expired: {
-      chipText: '已过期',
-      chipHint: 'Claude Pro OAuth 凭证已过期，请在 Orca 中重新登录',
-      emptyText: 'Claude Pro OAuth 凭证已过期，请在 Orca 中重新登录后点 ↻ 刷新',
+      chipText: later('已过期'),
+      chipHint: later('Claude Pro OAuth 凭证已过期，请在 Orca 中重新登录'),
+      emptyText: later('Claude Pro OAuth 凭证已过期，请在 Orca 中重新登录后点 ↻ 刷新'),
     },
     unauthorized: {
-      chipText: '已失效',
-      chipHint: 'Claude Pro OAuth 凭证已失效（HTTP 401）',
-      emptyText: 'Claude Pro OAuth 凭证已失效（HTTP 401），请在 Orca 中重新登录后点 ↻ 刷新',
+      chipText: later('已失效'),
+      chipHint: later('Claude Pro OAuth 凭证已失效（HTTP 401）'),
+      emptyText: later('Claude Pro OAuth 凭证已失效（HTTP 401），请在 Orca 中重新登录后点 ↻ 刷新'),
     },
     unreachable: {
-      chipText: '不可达',
-      chipHint: '显式代理或官方配额接口不可达',
-      emptyText: '显式代理或官方配额接口不可达，请检查代理连通性后点 ↻ 刷新重试',
+      chipText: later('不可达'),
+      chipHint: later('显式代理或官方配额接口不可达'),
+      emptyText: later('显式代理或官方配额接口不可达，请检查代理连通性后点 ↻ 刷新重试'),
     },
     error: {
-      chipText: '异常',
-      chipHint: '官方配额接口返回异常',
-      emptyText: '官方配额接口返回异常，请稍后点 ↻ 刷新重试',
+      chipText: later('异常'),
+      chipHint: later('官方配额接口返回异常'),
+      emptyText: later('官方配额接口返回异常，请稍后点 ↻ 刷新重试'),
     },
   };
 
@@ -895,27 +897,27 @@
     const desc = describePoolChannel(pool, poolId);
     const isBalance = desc.kind === 'balance';
     const minPct = isBalance ? null : windowRemaining(pool);
-    const baseText = cleanString(chipText, 48) || '配额 —';
+    const baseText = cleanString(chipText, 48) || tr('配额 —');
     const ccDiag = resolveCcProDiagnostics(pool, desc);
 
     let state = 'ok';
     let valueText = baseText;
     if (!poolExists) {
       state = 'unconfigured';
-      valueText = '未接入';
+      valueText = tr('未接入');
     } else if (!pool?.available) {
       if (refreshing) {
         state = 'loading';
-        valueText = '同步中';
+        valueText = tr('同步中');
       } else if (ccDiag?.meta) {
         state = 'unavailable';
-        valueText = ccDiag.meta.chipText;
+        valueText = tr(ccDiag.meta.chipText);
       } else if (neverFetched && !pool?.readDeferred) {
         state = 'loading';
-        valueText = '加载中';
+        valueText = tr('加载中');
       } else if (pool?.readDeferred) {
         state = 'deferred';
-        valueText = '待读取';
+        valueText = tr('待读取');
       } else if (!isBalance) {
         state = 'unavailable';
         valueText = '—';
@@ -943,27 +945,27 @@
         : statusTone || 'ok';
 
     let stateHint = {
-      unconfigured: `${desc.displayName} 未接入：守护进程尚未上报该额度池`,
-      loading: refreshing ? '正在同步云端最新额度…' : '正在加载额度快照…',
-      deferred: `${desc.displayName} 额度尚未读取（下一次调用后自动同步，可在浮层中点 ↻ 立即刷新）`,
-      unavailable: `${desc.displayName} 额度暂不可用`,
+      unconfigured: tr('{0} 未接入：守护进程尚未上报该额度池', desc.displayName),
+      loading: refreshing ? tr('正在同步云端最新额度…') : tr('正在加载额度快照…'),
+      deferred: tr('{0} 额度尚未读取（下一次调用后自动同步，可在浮层中点 ↻ 立即刷新）', desc.displayName),
+      unavailable: tr('{0} 额度暂不可用', desc.displayName),
     }[state];
 
     if (ccDiag?.meta) {
       if (state === 'unavailable') {
-        stateHint = `${desc.displayName}：${ccDiag.error || ccDiag.meta.chipHint}`;
+        stateHint = tr('{0}：{1}', desc.displayName, tr(ccDiag.error || ccDiag.meta.chipHint));
       } else if (state === 'ok' && (ccDiag.status === 'unreachable' || ccDiag.status === 'error')) {
-        stateHint = `上次刷新异常（${ccDiag.error || ccDiag.meta.chipHint}），当前展示缓存快照`;
+        stateHint = tr('上次刷新异常（{0}），当前展示缓存快照', tr(ccDiag.error || ccDiag.meta.chipHint));
       }
     }
 
     const title = [
-      `${desc.displayName}（${desc.badge}）`,
+      tr('{0}（{1}）', desc.displayName, desc.badge),
       stateHint || '',
-      cleanString(chipTitle, 160) || '点击查看全部配额与手动刷新',
+      cleanString(chipTitle, 160) || tr('点击查看全部配额与手动刷新'),
     ]
       .filter(Boolean)
-      .join(' ｜ ');
+      .join(tr(' ｜ '));
 
     return {
       poolId: desc.id || poolId,
@@ -997,7 +999,7 @@
           channel: desc.channel,
           current: id === routedPoolId,
           selected: id === selectedPoolId,
-          title: `${desc.displayName} · ${desc.badge}${id === routedPoolId ? ' · 当前会话' : ''}`,
+          title: `${desc.displayName} · ${desc.badge}${id === routedPoolId ? tr(' · 当前会话') : ''}`,
         };
       });
   }
@@ -1007,31 +1009,31 @@
    */
   function describePoolEmptyState(pool, { poolId = '', refreshing = false, neverFetched = false } = {}) {
     const desc = describePoolChannel(pool, poolId);
-    if (!pool) return { show: true, tone: 'muted', text: `${desc.displayName} 未接入：守护进程尚未上报该额度池` };
+    if (!pool) return { show: true, tone: 'muted', text: tr('{0} 未接入：守护进程尚未上报该额度池', desc.displayName) };
     if (pool.available) return { show: false, tone: 'ok', text: '' };
-    if (refreshing) return { show: true, tone: 'pending', text: `正在同步 ${desc.displayName} 最新额度…` };
+    if (refreshing) return { show: true, tone: 'pending', text: tr('正在同步 {0} 最新额度…', desc.displayName) };
     if (pool.readDeferred) {
-      return { show: true, tone: 'pending', text: `${desc.displayName} 额度尚未读取：下一次调用后自动同步，也可点 ↻ 立即刷新` };
+      return { show: true, tone: 'pending', text: tr('{0} 额度尚未读取：下一次调用后自动同步，也可点 ↻ 立即刷新', desc.displayName) };
     }
     const ccDiag = resolveCcProDiagnostics(pool, desc);
     if (ccDiag?.meta) {
       if (ccDiag.error) {
         const suffix =
           ccDiag.status === 'proxy_required'
-            ? '（可在本地配置 ccProProxyUrl 或 HTTPS_PROXY）'
+            ? tr('（可在本地配置 ccProProxyUrl 或 HTTPS_PROXY）')
             : ccDiag.status === 'unreachable' || ccDiag.status === 'error'
-            ? '，点 ↻ 刷新重试'
+            ? tr('，点 ↻ 刷新重试')
             : '';
-        return { show: true, tone: 'muted', text: `${desc.displayName}：${ccDiag.error}${suffix}` };
+        return { show: true, tone: 'muted', text: tr('{0}：{1}{2}', desc.displayName, tr(ccDiag.error), suffix) };
       }
-      return { show: true, tone: 'muted', text: `${desc.displayName}：${ccDiag.meta.emptyText}` };
+      return { show: true, tone: 'muted', text: tr('{0}：{1}', desc.displayName, tr(ccDiag.meta.emptyText)) };
     }
-    if (neverFetched) return { show: true, tone: 'pending', text: '正在加载额度快照…' };
+    if (neverFetched) return { show: true, tone: 'pending', text: tr('正在加载额度快照…') };
     const err = cleanString(firstDefined(pool.ccProError, pool.quotaError), 80);
     if (desc.kind === 'balance') {
-      return { show: true, tone: 'muted', text: `${desc.displayName} 余额暂不可用${err ? `（${err}）` : ''}，点 ↻ 刷新重试` };
+      return { show: true, tone: 'muted', text: tr('{0} 余额暂不可用{1}，点 ↻ 刷新重试', desc.displayName, err ? tr('（{0}）', tr(err)) : '') };
     }
-    return { show: true, tone: 'muted', text: `暂未获取到 ${desc.displayName} 额度${err ? `（${err}）` : ''}，点 ↻ 刷新重试` };
+    return { show: true, tone: 'muted', text: tr('暂未获取到 {0} 额度{1}，点 ↻ 刷新重试', desc.displayName, err ? tr('（{0}）', tr(err)) : '') };
   }
 
   /**
@@ -1043,10 +1045,10 @@
     const isClaudeCode = a.includes('claude') && !a.includes('antigravity') && a !== 'pi';
     if (routedPoolId && selectedPoolId && routedPoolId !== selectedPoolId) {
       const desc = describePoolChannel(map[routedPoolId], routedPoolId);
-      return { show: true, action: 'follow', tone: 'info', text: `当前会话计费：${desc.tabLabel}（${desc.badge}）· 点此切回` };
+      return { show: true, action: 'follow', tone: 'info', text: tr('当前会话计费：{0}（{1}）· 点此切回', desc.tabLabel, desc.badge) };
     }
     if (isClaudeCode && routedPoolId === 'claude' && !map[CC_PRO_POOL_ID] && !map[LEGACY_CC_PRO_POOL_ID]) {
-      return { show: true, action: '', tone: 'warn', text: 'Claude Code 会话未获取到 CC Pro 额度池，暂按 AGY Claude 展示' };
+      return { show: true, action: '', tone: 'warn', text: tr('Claude Code 会话未获取到 CC Pro 额度池，暂按 AGY Claude 展示') };
     }
     return { show: false, action: '', tone: 'info', text: '' };
   }

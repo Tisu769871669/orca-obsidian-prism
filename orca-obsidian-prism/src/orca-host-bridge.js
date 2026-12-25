@@ -8,12 +8,27 @@
 // ============================================================================
 (function (G) {
   'use strict';
+  const { tr, later } = globalThis.__orcaPrismI18n;
 
   // 必须在 vendor/effort-slider/upstream-client.js 加载前声明，防止挂载 Antigravity 独占监听器
   G.__agCodexEffortSliderDisableAutoBoot = true;
 
   const MODE_SWITCH_ATTR = 'data-orca-pp-mode-switch';
   const TRIGGER_MARK_ATTR = 'data-ag-pp-trigger';
+  // 兼容旧版「搜索模型… / Search model...」与新版「搜索所有模型和智能体… / Search all models and agents...」
+  const MODEL_SEARCH_TEXT_RE = /搜索.*模型|search.*model/i;
+
+  function findModelSelectorSearchInput(scope = document) {
+    if (!scope || typeof scope.querySelectorAll !== 'function') return null;
+    for (const input of scope.querySelectorAll('input')) {
+      const ph = input.getAttribute?.('placeholder') || input.placeholder || '';
+      const aria = input.getAttribute?.('aria-label') || '';
+      if (MODEL_SEARCH_TEXT_RE.test(ph) || MODEL_SEARCH_TEXT_RE.test(aria)) {
+        return input;
+      }
+    }
+    return null;
+  }
 
   const EFFORT_CANONICAL_LABELS = {
     adaptive: 'Adaptive',
@@ -28,15 +43,15 @@
   };
 
   const EFFORT_ZH_LABELS = {
-    adaptive: '自适应',
-    auto: '自动',
-    off: '关闭',
-    minimal: '极低',
-    low: '低',
-    medium: '中',
-    high: '高',
-    xhigh: '超高',
-    max: '极高',
+    adaptive: later('自适应'),
+    auto: later('自动'),
+    off: later('关闭'),
+    minimal: later('极低'),
+    low: later('低'),
+    medium: later('中'),
+    high: later('高'),
+    xhigh: later('超高'),
+    max: later('极高'),
   };
 
   const EFFORT_SORT_RANK = {
@@ -81,7 +96,7 @@
   }
 
   /**
-   * 判断选项是否为「自适应」（主人明确要求：若存在自适应，必须排在第一位）
+   * 判断选项是否为「自适应」（若存在自适应，必须排在第一位）
    */
   function isAdaptiveChoice(choice) {
     if (!choice) return false;
@@ -399,6 +414,27 @@
   }
 
   /**
+   * 收集读取会话状态所经过的 Fiber 节点引用。React 只有重新渲染才会换掉 props / hook 对象，
+   * 因此两次引用全部相同即可断定没有变化，不必重算整套遥测
+   */
+  function collectFiberStamp(btn, paneEl, usageBtn, out = []) {
+    const walk = (el, maxSteps, withHooks) => {
+      let fiber = el ? getReactFiber(el) : null;
+      for (let step = 0; fiber && step < maxSteps; step += 1, fiber = fiber.return) {
+        const p = fiber.memoizedProps;
+        out.push(p);
+        if (withHooks) out.push(fiber.memoizedState);
+        const surface = p && typeof p === 'object' ? p.surface || p.sessionOptionsSurface : null;
+        if (surface && typeof surface.getSnapshot === 'function') out.push(surface.getSnapshot());
+      }
+    };
+    walk(btn, 58, false);
+    walk(paneEl, 42, true);
+    walk(usageBtn, 40, true);
+    return out;
+  }
+
+  /**
    * 通过 Orca 原生 sessionOptionsSurface 原子切换模型与/或推理强度
    */
   async function commitOrcaOption(state, modelValue, effortValue) {
@@ -439,7 +475,7 @@
         }
       }
     } catch (err) {
-      console.warn('[Orca Obsidian Prism] 切换模型或推理强度失败:', err);
+      console.warn(tr('[Orca Obsidian Prism] 切换模型或推理强度失败:'), err);
     }
     return changed;
   }
@@ -458,6 +494,9 @@
     const inner = m ? m[1].trim() : '';
     if (/^(neon|carbon|hydrogen|argon)$/i.test(inner)) {
       return `Gemini 4 ${inner.charAt(0).toUpperCase()}${inner.slice(1).toLowerCase()}`;
+    }
+    if (/^helium$/i.test(inner)) {
+      return 'Gemini Helium';
     }
     if (inner) return inner;
     return 'Gemini 4 Carbon';
@@ -710,8 +749,8 @@
       btn.className = 'op-pp-mode-switch';
       btn.setAttribute(MODE_SWITCH_ATTR, '1');
       btn.setAttribute('data-orca-prism-ignore', '1');
-      btn.title = is3d ? '切换至轻量 2D 扁平元素周期表' : '切换至 3D WebGL2 机械键盘模式';
-      btn.textContent = is3d ? '切至 2D 扁平' : '切至 3D 键盘';
+      btn.title = is3d ? tr('切换至轻量 2D 扁平元素周期表') : tr('切换至 3D WebGL2 机械键盘模式');
+      btn.textContent = is3d ? tr('切至 2D 扁平') : tr('切至 3D 键盘');
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -833,7 +872,7 @@
         // 立即同步迷你键帽
         instance?.syncBadges?.();
       } catch (err) {
-        console.warn('[Orca Obsidian Prism] 挂载元素周期表失败:', err);
+        console.warn(tr('[Orca Obsidian Prism] 挂载元素周期表失败:'), err);
         activeMode = 'off';
         instance = null;
       }
@@ -930,7 +969,307 @@
     };
   }
 
+  // --------------------------------------------------------------------------
+  // 输入区几何失效总线（对应上游 v1.0.9 stream-choreography 的 onComposerGeomChange → ui-runtime notifyComposerGeomDirty）
+  // v1.0.9 的 prism-rim-canvas / crystal-prism-core / smooth-caret 均监听 window 上的 ag-prism-composer-geom-dirty
+  // 以作废缓存的几何矩形；Orca 适配层不实例化上游流式编排控制器，因此在自身引起输入区位移（切换输入区、弹层变换动画结束）
+  // 时由此统一派发。同一微任务内多次调用只派发一次，最后一次的 reason 生效。
+  // --------------------------------------------------------------------------
+  const COMPOSER_GEOM_DIRTY_EVENT = 'ag-prism-composer-geom-dirty';
+  let geomDirtyQueued = false;
+  let geomDirtyReason = 'layout';
+
+  function notifyComposerGeomDirty(reason = 'layout', win = typeof window !== 'undefined' ? window : G) {
+    geomDirtyReason = String(reason || 'layout');
+    if (geomDirtyQueued) return false;
+    geomDirtyQueued = true;
+    const flush = () => {
+      geomDirtyQueued = false;
+      const why = geomDirtyReason;
+      if (!win || typeof win.dispatchEvent !== 'function') return;
+      try {
+        const evt =
+          typeof win.CustomEvent === 'function'
+            ? new win.CustomEvent(COMPOSER_GEOM_DIRTY_EVENT, { detail: { reason: why } })
+            : typeof CustomEvent === 'function'
+            ? new CustomEvent(COMPOSER_GEOM_DIRTY_EVENT, { detail: { reason: why } })
+            : { type: COMPOSER_GEOM_DIRTY_EVENT, detail: { reason: why } };
+        win.dispatchEvent(evt);
+      } catch {}
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(flush);
+    else Promise.resolve().then(flush);
+    return true;
+  }
+
+  let cachedLocalClaudeAccounts = null;
+  let localClaudeAccountsPromise = null;
+  let localClaudeAccountsSeq = 0;
+  let lastLocalClaudeAccountsFetchAt = 0;
+
+  function toClaudeWindowFromOrca(win) {
+    if (!win || typeof win !== 'object') return null;
+    const used = typeof win.usedPercent === 'number' && Number.isFinite(win.usedPercent) ? win.usedPercent : null;
+    if (used === null) return null;
+    const remainingPct = Math.round(Math.min(100, Math.max(0, 100 - used)) * 10) / 10;
+    let resetAt = null;
+    if (typeof win.resetsAt === 'number' && Number.isFinite(win.resetsAt) && win.resetsAt > 0) {
+      // 同时兼容 Unix 秒级与毫秒级时间戳
+      const ms = win.resetsAt < 1e12 ? win.resetsAt * 1000 : win.resetsAt;
+      const d = new Date(ms);
+      if (d.getUTCFullYear() > 1971) resetAt = d.toISOString();
+    } else if (typeof win.resetsAt === 'string' && win.resetsAt.trim()) {
+      const ts = Date.parse(win.resetsAt);
+      if (Number.isFinite(ts) && new Date(ts).getUTCFullYear() > 1971) resetAt = new Date(ts).toISOString();
+    }
+    return {
+      remainingPct,
+      usedPct: Math.round((100 - remainingPct) * 10) / 10,
+      resetAt,
+      resetText: '',
+    };
+  }
+
+  function sanitizeClaudeAccountList(rawAccounts) {
+    if (!Array.isArray(rawAccounts)) return [];
+    const out = [];
+    for (const acc of rawAccounts) {
+      if (!acc || typeof acc !== 'object') continue;
+      const id = typeof acc.id === 'string' ? acc.id.trim() : '';
+      const email = typeof acc.email === 'string' ? acc.email.trim() : '';
+      if (!id && !email) continue;
+      out.push({ id: id || null, email: email || null });
+    }
+    return out;
+  }
+
+  function extractAccountCatalogShape(obj) {
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.accounts)) return null;
+    if (!('activeAccountId' in obj) && !('activeAccountIdsByRuntime' in obj)) return null;
+    const accounts = sanitizeClaudeAccountList(obj.accounts);
+    const activeByHost =
+      obj.activeAccountIdsByRuntime && typeof obj.activeAccountIdsByRuntime === 'object'
+        ? obj.activeAccountIdsByRuntime.host
+        : null;
+    const activeRaw = typeof obj.activeAccountId === 'string' && obj.activeAccountId.trim()
+      ? obj.activeAccountId.trim()
+      : typeof activeByHost === 'string' && activeByHost.trim()
+      ? activeByHost.trim()
+      : null;
+    const isSystemDefault = activeRaw === null || activeRaw === 'claude-system-default';
+    return {
+      accounts,
+      activeAccountId: isSystemDefault ? null : activeRaw,
+      isSystemDefault,
+    };
+  }
+
+  function extractNativeClaudeRateLimit(rawClaude, scope, accountCatalog) {
+    if (!rawClaude || typeof rawClaude !== 'object' || rawClaude.provider !== 'claude') return null;
+    const meta = rawClaude.usageMetadata && typeof rawClaude.usageMetadata === 'object' ? rawClaude.usageMetadata : null;
+    const provenance = typeof meta?.authProvenance === 'string' ? meta.authProvenance.trim() : '';
+    const readingId = typeof meta?.readingAccount?.accountId === 'string' ? meta.readingAccount.accountId.trim() : '';
+    const attemptedId = typeof meta?.attemptedAccount?.accountId === 'string' ? meta.attemptedAccount.accountId.trim() : '';
+    let accountId = readingId || attemptedId || '';
+    if (!accountId && provenance.startsWith('profile:')) {
+      accountId = provenance.slice('profile:'.length).trim();
+    }
+    const isSystemDefault =
+      provenance === 'system' ||
+      accountId === 'claude-system-default' ||
+      (!accountId && Boolean(accountCatalog?.isSystemDefault));
+    const matchedAcc =
+      !isSystemDefault && accountId && Array.isArray(accountCatalog?.accounts)
+        ? accountCatalog.accounts.find((a) => a.id && a.id.toLowerCase() === accountId.toLowerCase()) || null
+        : null;
+    const h5 = toClaudeWindowFromOrca(rawClaude.session);
+    const weekly = toClaudeWindowFromOrca(rawClaude.weekly);
+    return {
+      scope,
+      accountId: isSystemDefault ? null : accountId || null,
+      email: matchedAcc?.email || null,
+      isSystemDefault,
+      status: typeof rawClaude.status === 'string' ? rawClaude.status.trim().toLowerCase() : 'error',
+      failureKind: typeof meta?.failureKind === 'string' ? meta.failureKind.trim().toLowerCase() : null,
+      error: typeof rawClaude.error === 'string' && rawClaude.error.trim() ? rawClaude.error.trim() : null,
+      plan: typeof rawClaude.planType === 'string' && rawClaude.planType.trim() ? rawClaude.planType.trim() : null,
+      h5,
+      weekly,
+      updatedAt: typeof rawClaude.updatedAt === 'number' && Number.isFinite(rawClaude.updatedAt) ? rawClaude.updatedAt : null,
+    };
+  }
+
+  function refreshLocalClaudeAccountsSnapshot({ force = false, onUpdated = null } = {}) {
+    const listFn = G.api?.claudeAccounts?.list;
+    if (typeof listFn !== 'function') return Promise.resolve(cachedLocalClaudeAccounts);
+    const now = Date.now();
+    if (!force && localClaudeAccountsPromise) {
+      return localClaudeAccountsPromise.then((parsed) => {
+        if (parsed && typeof onUpdated === 'function') {
+          try { onUpdated(parsed); } catch {}
+        }
+        return parsed;
+      });
+    }
+    if (!force && cachedLocalClaudeAccounts && now - lastLocalClaudeAccountsFetchAt < 10_000) {
+      return Promise.resolve(cachedLocalClaudeAccounts);
+    }
+    const seq = ++localClaudeAccountsSeq;
+    const req = Promise.resolve()
+      .then(() => listFn())
+      .then((res) => {
+        const parsed = extractAccountCatalogShape(res);
+        if (parsed && seq >= localClaudeAccountsSeq) {
+          cachedLocalClaudeAccounts = parsed;
+          lastLocalClaudeAccountsFetchAt = Date.now();
+          if (typeof onUpdated === 'function') {
+            try { onUpdated(parsed); } catch {}
+          }
+        }
+        return cachedLocalClaudeAccounts;
+      })
+      .catch(() => cachedLocalClaudeAccounts)
+      .finally(() => {
+        if (localClaudeAccountsPromise === req) localClaudeAccountsPromise = null;
+      });
+    localClaudeAccountsPromise = req;
+    return req;
+  }
+
+  function findUsageButton(doc = document) {
+    return (
+      doc.querySelector('button[data-usage-trigger]') ||
+      doc.querySelector('button[aria-label="使用量"], button[aria-label="Usage"]')
+    );
+  }
+
+  /**
+   * 纯只读提取 Orca 原生当前环境与选中的 Claude 账号上下文（基于语义特征匹配，严禁读取任何凭据字段）
+   */
+  function readOrcaClaudeAccountContext(doc = document, { isRemote = null } = {}) {
+    if (!doc || typeof doc.querySelector !== 'function') return null;
+    const usageBtn = findUsageButton(doc);
+
+    let resolvedSource = null;
+    let remoteCatalog = null;
+    let remoteRateLimitsClaude = null;
+    let localRateLimitsClaude = null;
+    let localCatalog = cachedLocalClaudeAccounts;
+
+    if (usageBtn) {
+      let fiber = getReactFiber(usageBtn);
+      for (let step = 0; fiber && step < 40; step += 1, fiber = fiber.return) {
+        let hook = fiber.memoizedState;
+        for (let hi = 0; hook && hi < 95; hi += 1, hook = hook.next) {
+          const rawState = hook.memoizedState;
+          const val = Array.isArray(rawState) && rawState.length === 2 ? rawState[0] : rawState;
+          if (!val || typeof val !== 'object' || val instanceof Node || 'tag' in val) continue;
+
+          // 1) Orca 原生已裁决的当前活跃使用量来源（{ kind: 'remote' | 'local', rateLimits: { claude, ... } }）
+          if (
+            !resolvedSource &&
+            (val.kind === 'remote' || val.kind === 'local') &&
+            val.rateLimits &&
+            typeof val.rateLimits === 'object' &&
+            val.rateLimits.claude?.provider === 'claude'
+          ) {
+            resolvedSource = {
+              kind: val.kind,
+              ownerLabel: typeof val.ownerLabel === 'string' ? val.ownerLabel.trim() : '',
+              claude: val.rateLimits.claude,
+            };
+          }
+
+          // 2) 远端快照对象（{ snapshot: { claude: { accounts, activeAccountId }, rateLimits: { claude } } }）
+          if (!remoteCatalog && val.snapshot && typeof val.snapshot === 'object') {
+            const cat = extractAccountCatalogShape(val.snapshot.claude);
+            if (cat) remoteCatalog = cat;
+            if (!remoteRateLimitsClaude && val.snapshot.rateLimits?.claude?.provider === 'claude') {
+              remoteRateLimitsClaude = val.snapshot.rateLimits.claude;
+            }
+          }
+
+          // 3) 本地使用量对象（{ claude: { provider: 'claude' }, claudeTarget: ... }，不含 kind 包装）
+          if (
+            !localRateLimitsClaude &&
+            !('kind' in val) &&
+            val.claude?.provider === 'claude' &&
+            val.claudeTarget &&
+            typeof val.claudeTarget === 'object'
+          ) {
+            localRateLimitsClaude = val.claude;
+          }
+        }
+        if (resolvedSource && remoteCatalog && localRateLimitsClaude) break;
+      }
+    }
+
+    // 优先信任 Orca 原生 Usage 组件的远端判定，防止远端 Linux 工作区因 Fiber 提前退出而误判为本机（假阴性）
+    const envScope =
+      resolvedSource?.kind === 'remote'
+        ? 'remote'
+        : isRemote === true
+        ? 'remote'
+        : resolvedSource?.kind === 'local'
+        ? 'local'
+        : isRemote === false
+        ? 'local'
+        : '';
+
+    if (envScope === 'local' && !localCatalog) {
+      refreshLocalClaudeAccountsSnapshot();
+    }
+
+    const activeCatalog = envScope === 'remote' ? remoteCatalog : envScope === 'local' ? localCatalog : remoteCatalog || localCatalog;
+    const rawNativeClaude =
+      envScope === 'remote'
+        ? resolvedSource?.kind === 'remote'
+          ? resolvedSource.claude
+          : remoteRateLimitsClaude
+        : envScope === 'local'
+        ? resolvedSource?.kind === 'local'
+          ? resolvedSource.claude
+          : localRateLimitsClaude
+        : resolvedSource?.claude || remoteRateLimitsClaude || localRateLimitsClaude;
+
+    const nativeScope = envScope || resolvedSource?.kind || '';
+    const orcaNativeUsage = rawNativeClaude
+      ? extractNativeClaudeRateLimit(rawNativeClaude, nativeScope || 'local', activeCatalog)
+      : null;
+
+    let isSystemDefault = Boolean(activeCatalog?.isSystemDefault);
+    let selectedAccountId = activeCatalog?.activeAccountId || null;
+    if (!selectedAccountId && !isSystemDefault && orcaNativeUsage) {
+      if (orcaNativeUsage.isSystemDefault) isSystemDefault = true;
+      else if (orcaNativeUsage.accountId) selectedAccountId = orcaNativeUsage.accountId;
+    }
+
+    let selectedEmail = null;
+    if (!isSystemDefault && selectedAccountId && Array.isArray(activeCatalog?.accounts)) {
+      const hit = activeCatalog.accounts.find((a) => a.id && a.id.toLowerCase() === selectedAccountId.toLowerCase());
+      if (hit?.email) selectedEmail = hit.email;
+    }
+    if (!selectedEmail && !isSystemDefault && orcaNativeUsage?.email) {
+      selectedEmail = orcaNativeUsage.email;
+    }
+
+    if (!envScope && !selectedAccountId && !selectedEmail && !isSystemDefault && !orcaNativeUsage) {
+      return null;
+    }
+
+    return {
+      envScope,
+      ownerLabel: resolvedSource?.ownerLabel || '',
+      selectedAccountId: isSystemDefault ? null : selectedAccountId,
+      selectedEmail: isSystemDefault ? null : selectedEmail,
+      isSystemDefault,
+      orcaNativeUsage,
+    };
+  }
+
   G.__orcaPrismHostBridge = {
+    COMPOSER_GEOM_DIRTY_EVENT,
+    notifyComposerGeomDirty,
     EFFORT_CANONICAL_LABELS,
     EFFORT_ZH_LABELS,
     isVisibleElement,
@@ -939,9 +1278,14 @@
     sortEffortChoicesAdaptiveFirst,
     findVisibleComposerCard,
     findVisibleModelButton,
+    findModelSelectorSearchInput,
     findVisibleChatPane,
     getReactFiber,
     readOrcaFiberState,
+    collectFiberStamp,
+    findUsageButton,
+    readOrcaClaudeAccountContext,
+    refreshLocalClaudeAccountsSnapshot,
     commitOrcaOption,
     buildPeriodicHostContext,
     markVisibleModelButtons,

@@ -77,7 +77,20 @@ function parseAnthropicWindow(win, nowMs) {
 /**
  * 解析 Anthropic /api/oauth/usage 响应为标准窗口结构
  */
-export function parseAnthropicUsagePayload(rawJson, { nowMs = Date.now(), plan = null, profileId = null, source = 'local-oauth', proxyScheme = null } = {}) {
+export function parseAnthropicUsagePayload(
+  rawJson,
+  {
+    nowMs = Date.now(),
+    plan = null,
+    profileId = null,
+    accountEmail = null,
+    accountRegion = null,
+    scope = 'local',
+    systemDefault = false,
+    source = 'local-oauth',
+    proxyScheme = null,
+  } = {}
+) {
   if (!rawJson || typeof rawJson !== 'object') return null;
   const h5 = parseAnthropicWindow(rawJson.five_hour || rawJson.h5, nowMs);
   const weekly = parseAnthropicWindow(rawJson.seven_day || rawJson.weekly, nowMs);
@@ -102,9 +115,13 @@ export function parseAnthropicUsagePayload(rawJson, { nowMs = Date.now(), plan =
     ccProStatus: available ? 'ok' : 'error',
     ccProError: available ? null : '官方接口未返回可用配额窗口',
     ccProSource: source,
+    ccProScope: scope,
     ccProProxyConfigured: Boolean(proxyScheme),
     ccProProxyScheme: proxyScheme,
     ccProProfileId: profileId,
+    ccProAccountEmail: accountEmail || null,
+    ccProAccountRegion: accountRegion || null,
+    ccProSystemDefault: Boolean(systemDefault),
   };
 }
 
@@ -114,6 +131,10 @@ export function buildUnavailableCcProPool({
   proxyConfigured = false,
   proxyScheme = null,
   profileId = null,
+  accountEmail = null,
+  accountRegion = null,
+  scope = 'local',
+  systemDefault = false,
   plan = null,
 } = {}) {
   const defaultErrors = {
@@ -144,9 +165,13 @@ export function buildUnavailableCcProPool({
     ccProStatus: status,
     ccProError: error || defaultErrors[status] || defaultErrors.error,
     ccProSource: 'none',
+    ccProScope: scope,
     ccProProxyConfigured: Boolean(proxyConfigured),
     ccProProxyScheme: proxyScheme,
     ccProProfileId: profileId,
+    ccProAccountEmail: accountEmail || null,
+    ccProAccountRegion: accountRegion || null,
+    ccProSystemDefault: Boolean(systemDefault),
   };
 }
 
@@ -467,20 +492,41 @@ export function createCcProQuotaService({
   resolveProxy = resolveExplicitCcProProxy,
   requestImpl = fetchHttpsJsonViaExplicitProxy,
 } = {}) {
-  let cachedEntry = null; // { fetchedAt, pool, ok }
+  let cachedEntry = null; // { fetchedAt, pool, ok, cooldownMs, selectionKey }
   let inFlight = null;
+  let inFlightKey = null;
 
-  async function fetchOnce(nowMs) {
-    const homes = discoverHomes();
-    const proxy = resolveProxy({ userConfigPath, localConfigPath, claudeHomes: homes });
+  /**
+   * 依据 Orca 托管选择结果筛选候选 home：
+   * 若存在 selected-host 明确选中的托管账号，则严格锁定该账号，绝不静默回落读取未选中的残留账号。
+   */
+  function selectTargetHomes(homes) {
+    const list = Array.isArray(homes) ? homes : [];
+    const selectedHome = list.find((h) => h && (h.selected === true || h.sourceType === 'managed-selected'));
+    if (selectedHome) {
+      return {
+        targetHomes: [selectedHome],
+        selectedHome,
+        selectionKey: `selected:${selectedHome.profileId || selectedHome.homeDir || ''}`,
+      };
+    }
+    const firstKey = list[0] ? `auto:${list[0].profileId || list[0].homeDir || ''}` : 'empty';
+    return { targetHomes: list, selectedHome: null, selectionKey: firstKey };
+  }
 
-    // 查找凭证：优先非过期；若仅有过期凭证则明确标识 token_expired
+  async function fetchOnce(nowMs, homesOverride = null) {
+    const homes = Array.isArray(homesOverride) ? homesOverride : discoverHomes();
+    const { targetHomes, selectedHome } = selectTargetHomes(homes);
+    // 代理配置仍允许从选中账号及本机全局配置发现（优先选中账号 settings.json）
+    const proxy = resolveProxy({ userConfigPath, localConfigPath, claudeHomes: targetHomes.length ? targetHomes : homes });
+
+    // 查找凭证：若存在明确选中的托管账号，则严格仅检验该账号，防止未选中残留账号顶替
     let activeCred = null;
     let activeHome = null;
     let expiredCred = null;
     let expiredHome = null;
 
-    for (const h of homes) {
+    for (const h of targetHomes) {
       if (!h.credentialsPath) continue;
       const cred = readCredentials(h.credentialsPath, nowMs);
       if (!cred) continue;
@@ -495,6 +541,9 @@ export function createCcProQuotaService({
       }
     }
 
+    const identityHome = activeHome || expiredHome || selectedHome || targetHomes[0] || null;
+    const isSystemDefault = identityHome?.sourceType === 'default';
+
     if (!activeCred && !expiredCred) {
       return {
         ok: false,
@@ -502,6 +551,9 @@ export function createCcProQuotaService({
           status: 'no_credentials',
           proxyConfigured: Boolean(proxy),
           proxyScheme: proxy?.kind || null,
+          profileId: identityHome?.profileId || null,
+          accountEmail: identityHome?.accountEmail || null,
+          systemDefault: isSystemDefault,
         }),
       };
     }
@@ -514,6 +566,8 @@ export function createCcProQuotaService({
           proxyConfigured: Boolean(proxy),
           proxyScheme: proxy?.kind || null,
           profileId: expiredHome?.profileId || null,
+          accountEmail: expiredHome?.accountEmail || null,
+          systemDefault: expiredHome?.sourceType === 'default',
           plan: expiredCred.subscriptionType || null,
         }),
       };
@@ -528,6 +582,8 @@ export function createCcProQuotaService({
           proxyConfigured: false,
           proxyScheme: null,
           profileId: activeHome?.profileId || null,
+          accountEmail: activeHome?.accountEmail || null,
+          systemDefault: activeHome?.sourceType === 'default',
           plan: activeCred.subscriptionType || null,
         }),
       };
@@ -554,6 +610,8 @@ export function createCcProQuotaService({
             proxyConfigured: true,
             proxyScheme: proxy.kind,
             profileId: activeHome?.profileId || null,
+            accountEmail: activeHome?.accountEmail || null,
+            systemDefault: activeHome?.sourceType === 'default',
             plan: activeCred.subscriptionType || null,
           }),
         };
@@ -568,6 +626,8 @@ export function createCcProQuotaService({
             proxyConfigured: true,
             proxyScheme: proxy.kind,
             profileId: activeHome?.profileId || null,
+            accountEmail: activeHome?.accountEmail || null,
+            systemDefault: activeHome?.sourceType === 'default',
             plan: activeCred.subscriptionType || null,
           }),
         };
@@ -578,6 +638,9 @@ export function createCcProQuotaService({
         nowMs,
         plan: activeCred.subscriptionType || null,
         profileId: activeHome?.profileId || null,
+        accountEmail: activeHome?.accountEmail || null,
+        scope: 'local',
+        systemDefault: activeHome?.sourceType === 'default',
         source: 'local-oauth',
         proxyScheme: proxy.kind,
       });
@@ -590,6 +653,8 @@ export function createCcProQuotaService({
             proxyConfigured: true,
             proxyScheme: proxy.kind,
             profileId: activeHome?.profileId || null,
+            accountEmail: activeHome?.accountEmail || null,
+            systemDefault: activeHome?.sourceType === 'default',
             plan: activeCred.subscriptionType || null,
           }),
         };
@@ -604,6 +669,8 @@ export function createCcProQuotaService({
           proxyConfigured: true,
           proxyScheme: proxy.kind,
           profileId: activeHome?.profileId || null,
+          accountEmail: activeHome?.accountEmail || null,
+          systemDefault: activeHome?.sourceType === 'default',
           plan: activeCred.subscriptionType || null,
         }),
       };
@@ -614,13 +681,18 @@ export function createCcProQuotaService({
 
   /**
    * 获取 CC Pro 配额：
-   * - force=false：启动初始化使用，若在 TTL 内命中有效成功缓存直接复用，防频控；
+   * - 按当前选中账号 selectionKey 隔离缓存，本机切号后立即失效旧号缓存；
+   * - force=false：启动初始化使用，若同一账号在 TTL 内命中有效成功缓存直接复用，防频控；
    *   本地配置/凭证缺失（proxy_required / no_credentials / token_expired）不锁死缓存，用户补齐配置后立即可采；
    *   网络错误（unreachable / error / unauthorized）仅做短冷却（15s）防重复请求；
-   * - force=true：用户点击手动刷新时触发，强制单飞拉取最新值（失败时保留已有有效可用快照并附注状态）。
+   * - force=true：用户点击手动刷新时触发，强制单飞拉取最新值（仅同账号网络抖动时保留上次有效快照）。
    */
   async function getQuota({ force = false, nowMs = Date.now() } = {}) {
-    if (!force && cachedEntry) {
+    const homes = discoverHomes();
+    const { selectionKey } = selectTargetHomes(homes);
+    const sameSelection = Boolean(cachedEntry && cachedEntry.selectionKey === selectionKey);
+
+    if (!force && sameSelection) {
       if (cachedEntry.ok && nowMs - cachedEntry.fetchedAt < ttlMs) {
         return cachedEntry.pool;
       }
@@ -628,18 +700,20 @@ export function createCcProQuotaService({
         return cachedEntry.pool;
       }
     }
-    if (inFlight) return inFlight;
+    if (inFlight && inFlightKey === selectionKey) return inFlight;
 
-    inFlight = (async () => {
-      const res = await fetchOnce(nowMs);
+    inFlightKey = selectionKey;
+    const run = (async () => {
+      const res = await fetchOnce(nowMs, homes);
       if (res.ok) {
-        cachedEntry = { fetchedAt: nowMs, pool: res.pool, ok: true, cooldownMs: ttlMs };
+        cachedEntry = { fetchedAt: nowMs, pool: res.pool, ok: true, cooldownMs: ttlMs, selectionKey };
         return res.pool;
       }
-      // 手动刷新失败但之前存在有效快照时，若是网络抖动/unreachable 保留上次可用额度并更新状态说明；
-      // 若配置变成 proxy_required / no_credentials / token_expired 则直接反映最新权威阻塞状态
+      // 仅当选中账号未变化且本次只是网络抖动/unreachable 时保留上次可用额度；
+      // 切号后或凭证失效时绝不借用旧账号快照
       if (
         cachedEntry?.ok &&
+        cachedEntry.selectionKey === selectionKey &&
         cachedEntry.pool?.available &&
         (res.pool.ccProStatus === 'unreachable' || res.pool.ccProStatus === 'error')
       ) {
@@ -655,13 +729,18 @@ export function createCcProQuotaService({
         pool: res.pool,
         ok: false,
         cooldownMs: isLocalGate ? 0 : Math.min(ttlMs, FAILURE_COOLDOWN_MS),
+        selectionKey,
       };
       return res.pool;
     })().finally(() => {
-      inFlight = null;
+      if (inFlight === run) {
+        inFlight = null;
+        inFlightKey = null;
+      }
     });
 
-    return inFlight;
+    inFlight = run;
+    return run;
   }
 
   function getCachedPool() {

@@ -14,7 +14,7 @@ import {
 } from '../src/quota-service.mjs';
 import { triggerManualQuotaRefresh } from '../src/daemon.mjs';
 
-const TEST_ENDPOINT = 'http://198.51.100.10:18080/api/telemetry';
+const TEST_ENDPOINT = 'http://198.51.100.10:18445/api/telemetry';
 const NOW = Date.parse('2026-12-01T16:20:00Z');
 const RESET = '2026-12-01T18:25:00Z';
 const WEEK = '2026-12-08T07:20:00Z';
@@ -173,8 +173,8 @@ test('启动只读请求仅发一次 ?live=0，无自动轮询，并发 getSnaps
   assert.doesNotMatch(daemonSrc, /\bTELEMETRY_INTERVAL\b/, 'daemon.mjs 不应残留周期远端额度刷新常量');
   assert.doesNotMatch(fs.readFileSync(files.cachePath, 'utf8'), /email|example\.invalid|TEST_SENTINEL/);
   assert.deepEqual(fs.readdirSync(path.dirname(files.cachePath)), [path.basename(files.cachePath)]);
-  assert.equal(buildTelemetryUrl('http://127.0.0.1:18080/api/telemetry', false), 'http://127.0.0.1:18080/api/telemetry?live=0');
-  assert.equal(buildTelemetryUrl('http://127.0.0.1:18080/api/telemetry', true), 'http://127.0.0.1:18080/api/telemetry?live=1');
+  assert.equal(buildTelemetryUrl('http://127.0.0.1:18445/api/telemetry', false), 'http://127.0.0.1:18445/api/telemetry?live=0');
+  assert.equal(buildTelemetryUrl('http://127.0.0.1:18445/api/telemetry', true), 'http://127.0.0.1:18445/api/telemetry?live=1');
 });
 
 test('手动刷新请求 ?live=1，并发两次调用触发 single-flight 只发出 1 次 fetch 并原子落盘', async (t) => {

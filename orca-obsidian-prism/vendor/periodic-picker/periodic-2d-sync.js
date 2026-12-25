@@ -101,11 +101,14 @@
   }
 
   function resolveHoldRingStops(p) {
-    if (p.accent === 'cobalt') return { track: p.isLight ? 'rgba(63,102,133,0.20)' : 'rgba(81,125,159,0.24)', stops: [['0%', '#3F6685'], ['100%', '#7DA4C4']] };
-    if (p.accent === 'iris') return { track: p.isLight ? 'rgba(66,86,139,0.20)' : 'rgba(130,148,204,0.24)', stops: [['0%', '#42568B'], ['100%', '#8B9FD4']] };
-    if (p.accent === 'amber') return { track: p.isLight ? 'rgba(180,108,42,0.22)' : 'rgba(214,162,84,0.24)', stops: [['0%', '#B46928'], ['100%', '#E0B06A']] };
-    if (p.accent === 'mono') return { track: p.isLight ? 'rgba(35,38,44,0.18)' : 'rgba(212,215,224,0.20)', stops: p.isLight ? [['0%', '#23262C'], ['100%', '#525866']] : [['0%', '#F2F4F8'], ['100%', '#8E96A4']] };
-    return { track: p.isLight ? 'rgba(51,65,85,0.18)' : 'rgba(226,232,240,0.22)', stops: [['0%', '#7DD3FC'], ['48%', '#3B82F6'], ['100%', '#8B5CF6']] };
+    if (p.accent === 'cobalt') return { track: p.isLight ? 'rgba(37,99,235,0.16)' : 'rgba(102,157,246,0.20)', stops: p.isLight ? [['0%', '#3B82F6'], ['100%', '#1D4ED8']] : [['0%', '#8AC4FF'], ['100%', '#4F8BFF']] };
+    if (p.accent === 'iris') return { track: p.isLight ? 'rgba(124,58,237,0.16)' : 'rgba(165,138,248,0.20)', stops: p.isLight ? [['0%', '#8B5CF6'], ['100%', '#5B21B6']] : [['0%', '#C4B5FD'], ['100%', '#8B5CF6']] };
+    if (p.accent === 'amber') return { track: p.isLight ? 'rgba(180,83,9,0.18)' : 'rgba(242,184,75,0.20)', stops: p.isLight ? [['0%', '#D97706'], ['100%', '#B45309']] : [['0%', '#FDE68A'], ['100%', '#D97706']] };
+    if (p.accent === 'mono') return { track: p.isLight ? 'rgba(15,23,42,0.15)' : 'rgba(212,215,224,0.18)', stops: p.isLight ? [['0%', '#475569'], ['100%', '#0F172A']] : [['0%', '#F2F4F8'], ['100%', '#9BA3B4']] };
+    if (p.id === 'warm-dark') return { track: 'rgba(245,232,212,0.18)', stops: [['0%', '#F2B18C'], ['100%', '#D97757']] };
+    if (p.id === 'alabaster-light') return { track: 'rgba(52,40,26,0.15)', stops: [['0%', '#D97757'], ['100%', '#A8431E']] };
+    if (p.isLight) return { track: 'rgba(15,23,42,0.14)', stops: [['0%', '#3B82F6'], ['100%', '#1D4ED8']] };
+    return { track: 'rgba(218,228,255,0.16)', stops: [['0%', '#8AC4FF'], ['100%', '#669DF6']] };
   }
 
   function spawnHoldRing(doc, rt, sty, btn, reqRaf, holdOpenDelayMs, holdRingDelayMs) {
@@ -113,28 +116,84 @@
     var rect = btn.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return null;
     var spec = resolveHoldRingStops(sty.resolvePrismThemeProfile(doc, rt));
-    var pad = 3, w = Math.round(rect.width + pad * 2), h = Math.round(rect.height + pad * 2), r = Math.min(Math.round(h / 2), 10);
+    var pad = 2, w = Math.round(rect.width + pad * 2), h = Math.round(rect.height + pad * 2);
+    var rw = Math.max(2, w - 2), rh = Math.max(2, h - 2), maxR = Math.min(rw, rh) / 2, r = maxR;
+    try {
+      if (rt && isFn(rt.getComputedStyle)) {
+        var parsedR = parseFloat((rt.getComputedStyle(btn) || {}).borderRadius);
+        if (Number.isFinite(parsedR) && parsedR >= 0) r = Math.min(maxR, parsedR + pad - 1);
+      }
+    } catch (e) {}
+    var rStr = r.toFixed(2);
     var wrap = sty.markPeriodicOwnedRoot(sty.mkEl(doc, 'div', 'ag-pp-hold-ring'));
-    sty.setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px'); sty.setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
-    sty.setStyleVar(wrap, 'width', w + 'px'); sty.setStyleVar(wrap, 'height', h + 'px');
-    var perim = Math.max(40, Math.round(2 * (w + h)));
-    var svg = sty.mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none' }), defs = sty.mkSvg(doc, 'defs');
+    sty.setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px');
+    sty.setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
+    sty.setStyleVar(wrap, 'width', w + 'px');
+    sty.setStyleVar(wrap, 'height', h + 'px');
+    var svg = sty.mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none', 'aria-hidden': 'true' }), defs = sty.mkSvg(doc, 'defs');
     var grad = sty.mkSvg(doc, 'linearGradient', { id: 'ag-pp-ring-grad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
     for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(sty.mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
     defs.appendChild(grad); svg.appendChild(defs);
-    svg.appendChild(sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(Math.max(2, w - 2)), height: String(Math.max(2, h - 2)), rx: String(r), ry: String(r), stroke: spec.track, 'stroke-width': '2' }));
-    var prog = sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(Math.max(2, w - 2)), height: String(Math.max(2, h - 2)), rx: String(r), ry: String(r), stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-dasharray': String(perim), 'stroke-dashoffset': String(perim) });
+    svg.appendChild(sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, stroke: spec.track, 'stroke-width': '0.9' }));
+    var prog = sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, pathLength: '1', stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-dasharray': '1' });
     svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
+    var reduced = Boolean(sty && isFn(sty.isReducedMotion) && sty.isReducedMotion(doc, rt));
+    var cRaf = rt && isFn(rt.cancelAnimationFrame) ? rt.cancelAnimationFrame.bind(rt) : null;
+    var stopped = false, anim = null;
+    var handle = {
+      el: wrap,
+      raf: 0,
+      anim: null,
+      stop: function () {
+        stopped = true;
+        if (anim) {
+          try { if (isFn(anim.cancel)) anim.cancel(); } catch (e2) {}
+          anim = null;
+          handle.anim = null;
+        }
+        if (handle.raf && cRaf) cRaf(handle.raf);
+        handle.raf = 0;
+      },
+      remove: function () {
+        handle.stop();
+        sty.safeRemove(wrap);
+      },
+    };
+    if (reduced) {
+      prog.setAttribute('stroke-dashoffset', '0');
+      prog.setAttribute('opacity', '0.78');
+      return handle;
+    }
+    prog.setAttribute('stroke-dashoffset', '1');
     var remainMs = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
-    var raf = reqRaf ? reqRaf(function () { sty.setStyleVar(prog, 'transition', 'stroke-dashoffset ' + remainMs + 'ms linear'); prog.setAttribute('stroke-dashoffset', '0'); }) : 0;
-    return { el: wrap, raf: raf };
+    if (isFn(prog.animate)) {
+      try {
+        anim = prog.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], { duration: remainMs, easing: 'linear', fill: 'forwards' });
+      } catch (e3) { anim = null; }
+      if (anim) {
+        handle.anim = anim;
+        return handle;
+      }
+    }
+    var nowMs = function () { return rt && rt.performance && isFn(rt.performance.now) ? rt.performance.now() : Date.now(); };
+    var startMs = nowMs();
+    var step = function () {
+      handle.raf = 0;
+      if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
+      var p = Math.max(0, Math.min(1, (nowMs() - startMs) / remainMs));
+      prog.setAttribute('stroke-dashoffset', p >= 1 ? '0' : (1 - p).toFixed(4));
+      if (p < 1 && reqRaf) handle.raf = reqRaf(step);
+    };
+    if (reqRaf) handle.raf = reqRaf(step);
+    else prog.setAttribute('stroke-dashoffset', '0');
+    return handle;
   }
 
   function inferOrchBadge(ctx, rawLbl, cat, br, slotByZ, comZ) {
     var cs = [];
     if (ctx && ctx.orchestratorPick && ctx.orchestratorPick.model) cs.push(ctx.orchestratorPick.model);
     var pm = rawLbl ? /\(([^)]+)\)/.exec(String(rawLbl)) : null;
-    if (pm && pm[1]) { cs.push('Gemini 4 ' + pm[1].trim()); cs.push(pm[1].trim()); }
+    if (pm && pm[1]) { cs.push('Gemini ' + pm[1].trim()); cs.push(pm[1].trim()); }
     if (ctx && ctx.orchestratorDefaultPlanner) cs.push(ctx.orchestratorDefaultPlanner);
     for (var i = 0; i < cs.length; i += 1) {
       var p = cat.parseElementModelLabel(cs[i]);
@@ -156,7 +215,7 @@
         ? olb.resolveLiveOrchBadge(btn, { doc: doc, root: rt, catalog: cat, hostBridge: br, slotByZ: slotByZ })
         : null;
     };
-    var comAux = env.getComAux ? env.getComAux() : null;
+    var comAux = env.getComAux ? env.getComAux(btn) : null;
     if (comAux) {
       var mBtn = cln && cln === comAux.label;
       var mCtx = (!cln || cln === cLbl) && cLbl && cLbl === comAux.label;
@@ -169,11 +228,11 @@
           liveModel: lv0 ? lv0.liveModel : '',
         };
       }
-      if (!env.isOpen() && (cln || cLbl) && env.clearComAux) env.clearComAux();
+      if (!env.isOpen() && (cln || cLbl) && env.clearComAux) env.clearComAux(btn);
     }
     var mkAux = function (raw, mid) {
       var ah = vw.classifyDirectAuxBadge(raw, mid, function () {
-        return inferOrchBadge(ctx, raw, cat, br, slotByZ, env.getComZ ? env.getComZ() : null);
+        return inferOrchBadge(ctx, raw, cat, br, slotByZ, env.getComZ ? env.getComZ(btn) : null);
       });
       if (ah && ah.auxId === 'orchestrator') {
         var lv = getLive();
@@ -218,8 +277,8 @@
       b.setAttribute('data-sig', sig);
       var zn = b.querySelector ? b.querySelector('.ag-pp-mk-z') : b.firstChild;
       var sn = b.querySelector ? b.querySelector('.ag-pp-mk-sym') : b.children && b.children[1];
-      if (zn) zn.textContent = zT;
-      if (sn) sn.textContent = sT;
+      if (zn && zn.textContent !== zT) zn.textContent = zT;
+      if (sn && sn.textContent !== sT) sn.textContent = sT;
       if (isA) {
         b.removeAttribute('data-z');
         b.setAttribute('data-aux-id', d.auxId);

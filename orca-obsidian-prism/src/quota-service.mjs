@@ -330,16 +330,29 @@ function buildMagpiePoolEntry(entry, nowMs) {
   };
 }
 
-function parseRemoteCcProPool(rawCcPro, nowMs) {
-  if (!rawCcPro || typeof rawCcPro !== 'object') return null;
+function normalizeRemoteCcProStatus(rawStatus, available, stale) {
+  const s = (str(rawStatus) || '').toLowerCase();
+  if (s === 'auth_error' || s === 'unauthorized' || s === 'invalid_auth') return 'unauthorized';
+  if (s === 'token_expired' || s === 'expired') return 'token_expired';
+  if (s === 'no_credentials' || s === 'unconfigured' || s === 'missing_credentials') return 'no_credentials';
+  if (s === 'proxy_required') return 'proxy_required';
+  if (s === 'unreachable' || s === 'network_error' || s === 'timeout') return 'unreachable';
+  if (s === 'ok' && available) return 'ok';
+  if (s === 'error') return 'error';
+  if (available) return 'ok';
+  return stale ? 'unreachable' : 'error';
+}
+
+function parseRemoteCcProWindows(rawObj, nowMs) {
+  if (!rawObj || typeof rawObj !== 'object') return { h5: null, weekly: null };
   let h5 = null;
   let weekly = null;
-  if (Array.isArray(rawCcPro.windows)) {
-    h5 = parseMagpieWindowSlot(rawCcPro.windows, 'h5', nowMs);
-    weekly = parseMagpieWindowSlot(rawCcPro.windows, 'weekly', nowMs);
+  if (Array.isArray(rawObj.windows)) {
+    h5 = parseMagpieWindowSlot(rawObj.windows, 'h5', nowMs);
+    weekly = parseMagpieWindowSlot(rawObj.windows, 'weekly', nowMs);
   } else {
-    const h5Raw = rawCcPro.h5 || rawCcPro.five_hour;
-    const wRaw = rawCcPro.weekly || rawCcPro.seven_day;
+    const h5Raw = rawObj.h5 || rawObj.five_hour;
+    const wRaw = rawObj.weekly || rawObj.seven_day;
     if (h5Raw && typeof h5Raw === 'object') {
       const rem = number(h5Raw.remainingPct) ?? number(h5Raw.remaining_pct) ?? number(h5Raw.remaining) ??
         (number(h5Raw.utilization) !== null ? 100 - number(h5Raw.utilization) : null);
@@ -351,8 +364,66 @@ function parseRemoteCcProPool(rawCcPro, nowMs) {
       weekly = windowQuota(rem, wRaw.resetAt ?? wRaw.reset_at ?? wRaw.resets_at ?? wRaw.resetsAt, nowMs);
     }
   }
-  const available = typeof rawCcPro.available === 'boolean' ? rawCcPro.available && Boolean(h5 || weekly) : Boolean(h5 || weekly);
-  if (!available) return null;
+  return { h5, weekly };
+}
+
+function parseRemoteCcProAccount(rawAcc, nowMs) {
+  if (!rawAcc || typeof rawAcc !== 'object') return null;
+  const { h5, weekly } = parseRemoteCcProWindows(rawAcc, nowMs);
+  const rawStatus = (str(rawAcc.status) || '').toLowerCase();
+  const stale = Boolean(rawAcc.stale);
+  const authBroken = rawStatus === 'auth_error' || rawStatus === 'unauthorized' || rawStatus === 'token_expired';
+  const hasWindows = Boolean(h5 || weekly);
+  const available = !authBroken && (typeof rawAcc.available === 'boolean' ? rawAcc.available && hasWindows : hasWindows);
+  const status = normalizeRemoteCcProStatus(rawStatus, available, stale);
+  return {
+    profileId: str(rawAcc.profile_uuid ?? rawAcc.profile_id ?? rawAcc.profileId ?? rawAcc.id),
+    email: str(rawAcc.email ?? rawAcc.account_email ?? rawAcc.accountEmail),
+    region: str(rawAcc.region),
+    active: Boolean(rawAcc.active),
+    available,
+    status,
+    stale,
+    error: str(rawAcc.error),
+    plan: str(rawAcc.plan),
+    h5: available ? h5 : null,
+    weekly: available ? weekly : null,
+    readAt: validIso(rawAcc.fetched_at ?? rawAcc.read_at ?? rawAcc.readAt),
+  };
+}
+
+function parseRemoteCcProPool(rawCcPro, nowMs) {
+  if (!rawCcPro || typeof rawCcPro !== 'object') return null;
+  const parsedAccounts = array(rawCcPro.accounts)
+    .map((acc) => parseRemoteCcProAccount(acc, nowMs))
+    .filter(Boolean);
+  const activeAccount = parsedAccounts.find((acc) => acc.active) || null;
+
+  const topWindows = parseRemoteCcProWindows(rawCcPro, nowMs);
+  const topRawStatus = (str(rawCcPro.status) || '').toLowerCase();
+  const topStale = Boolean(rawCcPro.stale ?? activeAccount?.stale);
+  const topAuthBroken = topRawStatus === 'auth_error' || topRawStatus === 'unauthorized' || topRawStatus === 'token_expired';
+  const topHasWindows = Boolean(topWindows.h5 || topWindows.weekly);
+  const topAvailable = !topAuthBroken && (typeof rawCcPro.available === 'boolean' ? rawCcPro.available && topHasWindows : topHasWindows);
+
+  // 若存在 active 账号，优先严格对齐该 active 账号的状态与元数据；仅当未返回 accounts 时回退顶层窗口
+  const useActiveAccount = Boolean(activeAccount);
+  const effectiveAvailable = useActiveAccount
+    ? activeAccount.available
+    : topAvailable;
+  const effectiveH5 = effectiveAvailable ? (useActiveAccount ? (activeAccount.h5 ?? topWindows.h5) : topWindows.h5) : null;
+  const effectiveWeekly = effectiveAvailable ? (useActiveAccount ? (activeAccount.weekly ?? topWindows.weekly) : topWindows.weekly) : null;
+  const effectiveStatus = useActiveAccount
+    ? activeAccount.status
+    : normalizeRemoteCcProStatus(topRawStatus, effectiveAvailable, topStale);
+  const effectiveError = effectiveAvailable
+    ? null
+    : (useActiveAccount ? activeAccount.error : null) || str(rawCcPro.error) || null;
+
+  if (!effectiveAvailable && !parsedAccounts.length && !str(rawCcPro.status)) {
+    return null;
+  }
+
   return {
     id: 'cc-pro',
     magpieId: null,
@@ -360,22 +431,37 @@ function parseRemoteCcProPool(rawCcPro, nowMs) {
     label: str(rawCcPro.name || rawCcPro.label) || 'Claude Code',
     tabLabel: str(rawCcPro.short_label || rawCcPro.tabLabel) || 'CC Pro',
     provider: str(rawCcPro.provider) || 'Claude Code · Official',
-    available: true,
-    h5,
-    weekly,
-    plan: str(rawCcPro.plan),
+    available: effectiveAvailable,
+    h5: effectiveH5,
+    weekly: effectiveWeekly,
+    plan: (useActiveAccount ? activeAccount.plan : null) || str(rawCcPro.plan),
     readDeferred: false,
     last: false,
     lastServedAt: validIso(rawCcPro.last_served_at ?? rawCcPro.lastServedAt),
-    readAt: validIso(rawCcPro.read_at ?? rawCcPro.readAt) || new Date(nowMs).toISOString(),
+    readAt:
+      (useActiveAccount ? activeAccount.readAt : null) ||
+      validIso(rawCcPro.fetched_at ?? rawCcPro.read_at ?? rawCcPro.readAt) ||
+      (effectiveAvailable ? new Date(nowMs).toISOString() : null),
     models: sanitizeTokenList(rawCcPro.models),
     matchTokens: [],
-    ccProStatus: 'ok',
-    ccProError: null,
+    ccProStatus: effectiveStatus,
+    ccProError: effectiveError,
     ccProSource: 'remote-cc-pro',
+    ccProScope: 'remote',
+    ccProStale: useActiveAccount ? activeAccount.stale : topStale,
     ccProProxyConfigured: false,
     ccProProxyScheme: null,
-    ccProProfileId: str(rawCcPro.profile_id ?? rawCcPro.profileId),
+    ccProProfileId:
+      (useActiveAccount ? activeAccount.profileId : null) ||
+      str(rawCcPro.active_profile_uuid ?? rawCcPro.profile_uuid ?? rawCcPro.profile_id ?? rawCcPro.profileId),
+    ccProAccountEmail:
+      (useActiveAccount ? activeAccount.email : null) ||
+      str(rawCcPro.active_email ?? rawCcPro.email ?? rawCcPro.account_email ?? rawCcPro.accountEmail),
+    ccProAccountRegion:
+      (useActiveAccount ? activeAccount.region : null) ||
+      str(rawCcPro.active_region ?? rawCcPro.region),
+    ccProSystemDefault: false,
+    ccProAccounts: parsedAccounts,
   };
 }
 
@@ -617,9 +703,49 @@ function rebuildSinglePool(id, rawPool, nowMs) {
     out.ccProStatus = str(rawPool.ccProStatus) || (out.available ? 'ok' : 'offline');
     out.ccProError = str(rawPool.ccProError);
     out.ccProSource = str(rawPool.ccProSource) || (out.available ? 'disk-cache' : 'none');
+    out.ccProScope = str(rawPool.ccProScope) || (out.ccProSource === 'remote-cc-pro' ? 'remote' : out.ccProSource === 'local-oauth' ? 'local' : null);
+    out.ccProStale = Boolean(rawPool.ccProStale);
     out.ccProProxyConfigured = Boolean(rawPool.ccProProxyConfigured);
     out.ccProProxyScheme = str(rawPool.ccProProxyScheme);
     out.ccProProfileId = str(rawPool.ccProProfileId);
+    out.ccProAccountEmail = str(rawPool.ccProAccountEmail);
+    out.ccProAccountRegion = str(rawPool.ccProAccountRegion);
+    out.ccProSystemDefault = Boolean(rawPool.ccProSystemDefault);
+    if (Array.isArray(rawPool.ccProAccounts)) {
+      out.ccProAccounts = rawPool.ccProAccounts
+        .filter((acc) => acc && typeof acc === 'object')
+        .map((acc) => {
+          const accH5 = windowQuota(acc.h5?.remainingPct, acc.h5?.resetAt, nowMs);
+          const accWeekly = windowQuota(acc.weekly?.remainingPct, acc.weekly?.resetAt, nowMs);
+          return {
+            profileId: str(acc.profileId),
+            email: str(acc.email),
+            region: str(acc.region),
+            active: Boolean(acc.active),
+            available: Boolean(acc.available && (accH5 || accWeekly)),
+            status: str(acc.status) || 'error',
+            stale: Boolean(acc.stale),
+            error: str(acc.error),
+            plan: str(acc.plan),
+            h5: accH5,
+            weekly: accWeekly,
+            readAt: validIso(acc.readAt),
+          };
+        });
+    }
+    if (rawPool.ccProSources && typeof rawPool.ccProSources === 'object') {
+      const rebuiltSources = {};
+      for (const scopeKey of ['local', 'remote']) {
+        const srcPool = rawPool.ccProSources[scopeKey];
+        if (srcPool && typeof srcPool === 'object') {
+          const { ccProSources: _ignored, ...plainSrc } = srcPool;
+          rebuiltSources[scopeKey] = rebuildSinglePool('cc-pro', plainSrc, nowMs);
+        }
+      }
+      if (rebuiltSources.local || rebuiltSources.remote) {
+        out.ccProSources = rebuiltSources;
+      }
+    }
   }
   return out;
 }
@@ -676,7 +802,16 @@ export function mergeFallbackPools(nextPools, prevPools, nowMs = Date.now(), { n
       continue;
     }
     if (!nextPool.available && prevPool?.available) {
-      merged[id] = prevPool;
+      // CC Pro 若收到权威账号目录或明确鉴权失效状态（如切换到凭证异常账号），绝不用旧账号缓存覆盖
+      if (
+        id === 'cc-pro' &&
+        (Array.isArray(nextPool.ccProAccounts) && nextPool.ccProAccounts.length > 0 ||
+          ['unauthorized', 'token_expired', 'no_credentials', 'proxy_required'].includes(nextPool.ccProStatus))
+      ) {
+        merged[id] = nextPool;
+      } else {
+        merged[id] = prevPool;
+      }
       continue;
     }
     if (nextPool.kind === 'balance') {
@@ -696,10 +831,15 @@ export function mergeFallbackPools(nextPools, prevPools, nowMs = Date.now(), { n
       continue;
     }
     if (nextPool.available && prevPool?.available && prevPool.kind !== 'balance') {
+      const sameCcProAccount =
+        id !== 'cc-pro' ||
+        !nextPool.ccProProfileId ||
+        !prevPool.ccProProfileId ||
+        nextPool.ccProProfileId === prevPool.ccProProfileId;
       merged[id] = {
         ...nextPool,
-        h5: nextPool.h5 ?? prevPool.h5,
-        weekly: nextPool.weekly ?? prevPool.weekly,
+        h5: nextPool.h5 ?? (sameCcProAccount ? prevPool.h5 : null),
+        weekly: nextPool.weekly ?? (sameCcProAccount ? prevPool.weekly : null),
       };
       continue;
     }
@@ -781,41 +921,83 @@ export function createQuotaService({
   let appliedSeq = 0;
   let lastCachedSyncAt = 0;
 
+  function stripNestedCcProSources(pool) {
+    if (!pool || typeof pool !== 'object') return null;
+    const { ccProSources: _ignored, ...rest } = pool;
+    return rest;
+  }
+
+  function isDifferentCcProIdentity(a, b) {
+    if (!a || !b) return false;
+    const idA = (a.ccProProfileId || '').toLowerCase();
+    const idB = (b.ccProProfileId || '').toLowerCase();
+    const emailA = (a.ccProAccountEmail || '').toLowerCase();
+    const emailB = (b.ccProAccountEmail || '').toLowerCase();
+    if (emailA && emailB) return emailA !== emailB;
+    if (idA && idB) return idA !== idB;
+    return false;
+  }
+
   /**
-   * 合并官方 CC Pro 额度（优先级：本机经显式代理 OAuth 直采 > 远端非 Magpie ccPro 兜底 > 本机 Fail-Closed 诊断态）
-   * 绝不让旧/空 magpie:claude 阻塞或覆盖真实 CC Pro 额度
+   * 合并官方 CC Pro 额度并完整保留 local + remote 双源：
+   * - 前端可按当前活跃会话环境与 Orca 当前选中 Claude 账号动态对齐，绝不再丢失任一来源；
+   * - 若远端返回了带多账号活跃标记的权威 cc_pro 且与本机残留账号并非同一账号，顶层默认优先展示远端活跃账号，防止本机旧号覆盖远端新号；
+   * - 纯本地 / 无多账号元数据时沿用本机显式代理 OAuth 直采优先，保持向后兼容；
+   * - 绝不让旧/空 magpie:claude 阻塞或覆盖真实 CC Pro 额度。
    */
   function applyCcProPool(snapshot, localCcPro, nowMs) {
     if (!snapshot || typeof snapshot !== 'object' || !ccProService) return snapshot;
     const nextPools = { ...(snapshot.pools || {}) };
-    const remoteCcPro = nextPools['cc-pro']?.ccProSource === 'remote-cc-pro' && nextPools['cc-pro']?.available
-      ? nextPools['cc-pro']
-      : null;
+    const existingCc = nextPools['cc-pro'];
+    const rawRemoteCandidate =
+      existingCc?.ccProSource === 'remote-cc-pro'
+        ? existingCc
+        : existingCc?.ccProSources?.remote || null;
+    const remoteCcPro = stripNestedCcProSources(rawRemoteCandidate);
+    const cleanLocalCcPro = stripNestedCcProSources(localCcPro);
 
     if (nextPools['magpie:claude'] && (nextPools['magpie:claude'].readDeferred || !nextPools['magpie:claude'].available)) {
       delete nextPools['magpie:claude'];
     }
 
-    if (localCcPro?.available) {
-      nextPools['cc-pro'] = localCcPro;
-    } else if (remoteCcPro) {
-      nextPools['cc-pro'] = remoteCcPro;
-    } else if (localCcPro) {
-      // 若磁盘快照中保留了上次可用 CC Pro 且本次仅因网络不可达失败，保留可用窗口并更新提示；
-      // 若为 proxy_required / no_credentials / token_expired 等硬诊断态，立即透明暴露给前端
-      const prevCc = nextPools['cc-pro'];
+    const remoteHasAccountCatalog = Boolean(remoteCcPro && Array.isArray(remoteCcPro.ccProAccounts) && remoteCcPro.ccProAccounts.length > 0);
+
+    let chosen = null;
+    if (remoteHasAccountCatalog) {
+      // 远端返回权威多账号目录时，静态默认直接对齐远端 active 账号（含其真实 auth_error/不可用态），
+      // 绝不让本机残留账号覆盖远端状态，同时在 ccProSources.local 中完整保留本机直采供本机会话按需选用
+      chosen = remoteCcPro;
+    } else if (cleanLocalCcPro?.available) {
+      chosen = cleanLocalCcPro;
+    } else if (remoteCcPro?.available) {
+      chosen = remoteCcPro;
+    } else if (cleanLocalCcPro) {
+      // 若磁盘快照中保留了同账号上次可用 CC Pro 且本次仅因网络不可达失败，保留可用窗口并更新提示；
+      // 若为 proxy_required / no_credentials / token_expired 或账号已切换，立即透明暴露最新状态
+      const prevCc = stripNestedCcProSources(existingCc);
+      const samePrevAccount = !isDifferentCcProIdentity(prevCc, cleanLocalCcPro);
       if (
         prevCc?.available &&
-        (localCcPro.ccProStatus === 'unreachable' || localCcPro.ccProStatus === 'error')
+        samePrevAccount &&
+        (cleanLocalCcPro.ccProStatus === 'unreachable' || cleanLocalCcPro.ccProStatus === 'error')
       ) {
-        nextPools['cc-pro'] = {
+        chosen = {
           ...prevCc,
-          ccProStatus: localCcPro.ccProStatus,
-          ccProError: localCcPro.ccProError,
+          ccProStatus: cleanLocalCcPro.ccProStatus,
+          ccProError: cleanLocalCcPro.ccProError,
         };
       } else {
-        nextPools['cc-pro'] = localCcPro;
+        chosen = cleanLocalCcPro;
       }
+    }
+
+    if (chosen) {
+      const sources = {};
+      if (cleanLocalCcPro) sources.local = cleanLocalCcPro;
+      if (remoteCcPro) sources.remote = remoteCcPro;
+      nextPools['cc-pro'] = Object.keys(sources).length
+        ? { ...chosen, ccProSources: sources }
+        : chosen;
     }
 
     const nextOrder = buildPoolOrder(nextPools, snapshot.poolOrder);
@@ -823,7 +1005,7 @@ export function createQuotaService({
       ...snapshot,
       pools: nextOrder.reduce((acc, k) => { acc[k] = nextPools[k]; return acc; }, {}),
       poolOrder: nextOrder,
-      quotaFetchedAt: snapshot.quotaFetchedAt || (localCcPro?.available ? localCcPro.readAt || new Date(nowMs).toISOString() : null),
+      quotaFetchedAt: snapshot.quotaFetchedAt || (chosen?.available ? chosen.readAt || new Date(nowMs).toISOString() : null),
     };
   }
 

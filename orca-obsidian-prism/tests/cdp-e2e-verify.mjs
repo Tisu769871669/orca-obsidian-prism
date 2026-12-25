@@ -8,8 +8,12 @@ import { CDP_UNAVAILABLE, connectCdp, listOrcaPages, readOrcaCdpPort, summarizeC
 import { readLocalConfig } from '../src/local-config.mjs';
 import { TELEMETRY_ENDPOINT } from '../src/quota-service.mjs';
 
+// 全程在经典外观、中文界面下检查：后面等的光晕、波纹、底栏四项、试管和文案都是这一套
+// 晨线另有 tests/horizon/pages.mjs
 const BASE_TEST_CONFIG = {
   enabled: true,
+  look: 'classic',
+  language: 'zh',
   surfacePreset: 'auto',
   ambientIntensity: 1,
   auraStyle: 'vivid',
@@ -49,6 +53,47 @@ const SURFACE_SELECT = '#orca-prism-ctrl-panel select[data-k="surfacePreset"]';
 const ACCENT_SELECT = '#orca-prism-ctrl-panel select[data-k="accentTone"]';
 const MINI_KEYCAP = '.ag-pp-mini-keycap';
 const PRISM_SOURCE = /orca-prism-injected\.js|orca-(?:runtime|.+-bridge)\.js|\b(?:Obsidian Prism|Orca Prism)\b/i;
+const SENSITIVE_KEY_RE = /"(?:user|email|token|cookie|oauthToken|secret|password|authorization|access_token|refresh_token|sessionKey|apiKey)"\s*:/i;
+const SENSITIVE_VALUE_RE = /(?:^|\s)(?:bearer\s+|sk-ant-|sk-proj-|eyJ[A-Za-z0-9_-]{10,}\.|gh[pousr]_[A-Za-z0-9]{10,})/i;
+
+// 仅白名单校验并剥离 commit 945ea79 引入的合法 CC Pro 账号展示邮箱（cc-pro.ccProAccounts[].email 与 ccProSources.{local,remote}.ccProAccounts[].email），
+// 对其余任意路径的 email/user 以及全快照任意位置的 token/cookie/oauthToken/secret 等敏感字段保持零容忍拦截。
+export function sanitizeAllowedCcProDisplayFields(snap) {
+  const clone = structuredClone(snap);
+  const checkDisplayEmail = (val, fieldLabel) => {
+    assert.ok(val === null || val === undefined || typeof val === 'string', fieldLabel + ' 必须为字符串或 null');
+    if (typeof val === 'string') {
+      assert.doesNotMatch(val, SENSITIVE_VALUE_RE, fieldLabel + ' 不得包含凭据或令牌特征');
+    }
+  };
+  const stripAccountsEmail = (pool, prefix) => {
+    if (!pool || typeof pool !== 'object') return;
+    if (Object.hasOwn(pool, 'ccProAccountEmail')) {
+      checkDisplayEmail(pool.ccProAccountEmail, prefix + '.ccProAccountEmail');
+    }
+    if (!Array.isArray(pool.ccProAccounts)) return;
+    for (let i = 0; i < pool.ccProAccounts.length; i += 1) {
+      const acc = pool.ccProAccounts[i];
+      if (!acc || typeof acc !== 'object' || !Object.hasOwn(acc, 'email')) continue;
+      checkDisplayEmail(acc.email, `${prefix}.ccProAccounts[${i}].email`);
+      delete acc.email;
+    }
+  };
+  const ccPro = clone?.pools?.['cc-pro'];
+  if (ccPro && typeof ccPro === 'object') {
+    stripAccountsEmail(ccPro, 'pools.cc-pro');
+    if (ccPro.ccProSources && typeof ccPro.ccProSources === 'object') {
+      stripAccountsEmail(ccPro.ccProSources.remote, 'pools.cc-pro.ccProSources.remote');
+      stripAccountsEmail(ccPro.ccProSources.local, 'pools.cc-pro.ccProSources.local');
+    }
+  }
+  return clone;
+}
+
+export function assertSnapshotNoSensitiveFields(snap) {
+  const sanitized = sanitizeAllowedCcProDisplayFields(snap);
+  assert.doesNotMatch(JSON.stringify(sanitized), SENSITIVE_KEY_RE);
+}
 
 // 通过测试子进程旁路校验同一次真实请求，避免为了比对密集拉取接口。
 function projectLive(raw) {
@@ -243,7 +288,7 @@ async function checkBackend(client, live, reason) {
     assert.deepEqual(snap.poolOrder.slice(0, POOL_KEYS.length), POOL_KEYS);
   }
   assert.equal(snap.cacheHitPct, snap.usage.cacheHitPct);
-  assert.doesNotMatch(JSON.stringify(snap), /"(?:user|email|token|cookie|oauthToken)"\s*:/i);
+  assertSnapshotNoSensitiveFields(snap);
   const actual = Object.fromEntries(POOL_KEYS.map((id) => [
     id, [snap.pools[id].h5?.remainingPct ?? null, snap.pools[id].weekly?.remainingPct ?? null],
   ]));
@@ -467,8 +512,8 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
   if (streamLayout.quotaKind === 'balance') {
     assert.match(streamLayout.quotaVal, /^\S+\s+(?:[$¥￥]-?\d+(?:\.\d+)?|7日\s+[$¥￥]-?\d+(?:\.\d+)?|—|待读取|加载中|同步中|未接入)$/, '余额型遥测流配额标签格式异常: ' + streamLayout.quotaText);
   } else {
-    // 窗口池：渠道标签（Gemini / Claude / Codex / CC Pro …）+ 最紧窗口，或加载中 / 待读取 / 未接入 / 不可用分态
-    assert.match(streamLayout.quotaVal, /^(?:(?:5h|周)\s+\d+%|配额\s+—|—|待读取|加载中|同步中|未接入|不可达|待配置|未登录|需重登)$/, '无框遥测流配额标签格式异常: ' + streamLayout.quotaText);
+    // 窗口池：渠道标签（Gemini / Claude / Codex / CC Pro …）+ 最紧窗口，或加载中 / 待读取 / 未接入 / 不可用分态（含 CC Pro 需代理 / 已过期）
+    assert.match(streamLayout.quotaVal, /^(?:(?:5h|周)\s+\d+%|配额\s+—|—|待读取|加载中|同步中|未接入|不可达|待配置|未登录|需重登|需代理|已过期)$/, '无框遥测流配额标签格式异常: ' + streamLayout.quotaText);
     assert.ok(streamLayout.quotaTag.length > 0, '窗口池配额胶囊缺少渠道标签: ' + streamLayout.quotaText);
   }
   assert.match(streamLayout.ctxPct, /^(?:\d+%|—)$/, '环形触发按钮百分比格式异常（无统计时应为 —）: ' + streamLayout.ctxPct);
@@ -785,7 +830,7 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
   if (mode.includes('切至 2D')) await click(client, PICKER + ' ' + MODE_SWITCH);
   await waitFor(client, (sel) => {
     const root = document.querySelector(sel);
-    const required = [[1, 'H'], [6, 'C'], [10, 'Ne'], [18, 'Ar']];
+    const required = [[1, 'H'], [2, 'He'], [6, 'C'], [10, 'Ne'], [18, 'Ar']];
     return required.every(([z, symbol]) => root?.querySelector(
       '.ag-pp2d-cell[data-z="' + z + '"][data-symbol="' + symbol + '"]',
     )) && Boolean(root.querySelector('.ag-pp2d-aux-list .ag-pp2d-aux-btn'));
@@ -816,38 +861,50 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
   // 断言输入框底栏不再多出独立思考强度按钮
   assert.equal(await page(client, () => document.querySelector('.op-effort-trigger')), null, '输入框底栏不应再出现独立思考强度按钮');
 
-  // 验收 Orca 原生模型下拉底部的「推理强度」整行通栏水晶轨替换（仅当原生下拉包含推理强度单选组时验收）
+  // 验收 Orca 原生模型下拉底部的「推理强度」整行通栏水晶轨替换（同时兼容新版 [data-option-id="effort"] 胶囊滑块与旧版 button[role="radio"] 单选组）
   await page(client, () => {
     window.__orcaPrismHostBridge?.readOrcaFiberState?.()?.onOpenChange?.(true);
   });
   try {
     const nativeLayout = await waitFor(client, () => {
       const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.id !== 'orca-prism-effort-popover');
-      const modelDlg = dlgs.find((d) => d.querySelector('input[placeholder*="搜索模型" i], input[placeholder*="Search model" i]'));
+      const modelDlg = dlgs.find((d) =>
+        [...d.querySelectorAll('input')].some((i) =>
+          /搜索.*模型|search.*model/i.test(i.getAttribute('placeholder') || i.getAttribute('aria-label') || '')
+        )
+      );
       if (!modelDlg) return false;
-      const radios = modelDlg.querySelectorAll('button[role="radio"]');
-      if (radios.length < 2) return { noNativeRadios: true };
-      const host = document.querySelector('[data-orca-prism-native-effort-host="1"]');
+      const hasSlider = Boolean(
+        modelDlg.querySelector('[data-option-id="effort"] [role="slider"], [data-option-id="effort"] input[type="range"]')
+      );
+      const hasRadios = modelDlg.querySelectorAll('button[role="radio"]').length >= 2;
+      if (!hasSlider && !hasRadios) return { noNativeEffort: true };
+      const host =
+        modelDlg.querySelector('[data-orca-prism-native-effort-host="1"]') ||
+        document.querySelector('[data-orca-prism-native-effort-host="1"]');
       const slot = host?.querySelector('[data-orca-prism-effort-slot="1"]');
-      const radioGroup = host?.querySelector('[role="radiogroup"]');
+      const hiddenCtrl = host?.querySelector('[data-orca-prism-native-effort-control="1"]');
       const chips = [...(slot?.querySelectorAll('.op-effort-chip') || [])].map((el) => el.textContent.trim());
-      if (!host || !slot || !radioGroup || !chips.length) return false;
+      if (!host || !slot || !hiddenCtrl || !chips.length) return false;
       const hostRect = host.getBoundingClientRect();
       const slotRect = slot.getBoundingClientRect();
       if (hostRect.width < 220 || slotRect.width < 200) return false;
       return {
+        mode: host.getAttribute('data-orca-prism-native-effort-mode') || '',
         hostWidth: Math.round(hostRect.width),
         slotWidth: Math.round(slotRect.width),
-        radioDisplay: getComputedStyle(radioGroup).display,
+        slotHeight: Math.round(slotRect.height),
+        ctrlDisplay: getComputedStyle(hiddenCtrl).display,
         chips,
         crystalMode: window.__orcaPrismDebug?.getState?.()?.effort?.nativeCrystalMode || '',
       };
     }, [], '原生模型下拉底部星空水晶推理轨未整行挂载');
-    if (nativeLayout.noNativeRadios) {
-      console.log('当前模型下拉未渲染原生推理强度单选组（如 Claude/Magpie 模型列表），跳过原生通栏替换验收。');
+    if (nativeLayout.noNativeEffort) {
+      console.log('当前模型下拉未渲染原生推理强度控件（如无推理档位模型列表），跳过原生通栏替换验收。');
     } else {
       assert.ok(nativeLayout.slotWidth >= nativeLayout.hostWidth - 12, '原生下拉推理强度槽位未占满通栏宽度: ' + JSON.stringify(nativeLayout));
-      assert.equal(nativeLayout.radioDisplay, 'none', '原生重复单选按钮未被隐藏');
+      assert.ok(nativeLayout.slotHeight >= 72, '原生下拉推理强度槽位高度疑似被外层固定高度截断: ' + JSON.stringify(nativeLayout));
+      assert.equal(nativeLayout.ctrlDisplay, 'none', '原生重复推理强度控件未被隐藏');
       const nativeAdaptive = nativeLayout.chips.findIndex((item) => /自适应|adaptive/i.test(item));
       if (nativeAdaptive >= 0) assert.equal(nativeAdaptive, 0);
       assert.match(nativeLayout.crystalMode, /^webgl2$/i, '原生下拉推理水晶条未启用 WebGL2');
@@ -1196,7 +1253,7 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
       const beforeText = editor ? (editor.tagName === 'TEXTAREA' ? editor.value : editor.textContent || '').trim() : '';
       const outcome = window.__orcaPrismDebug?.triggerCompactFill?.();
       const afterText = editor ? (editor.tagName === 'TEXTAREA' ? editor.value : editor.textContent || '').trim() : '';
-      // 若本次测试为空输入框填入了 /compact，立即无痕清空，避免影响主人输入
+      // 若本次测试为空输入框填入了 /compact，立即无痕清空，避免影响用户输入
       if (!beforeText && editor && afterText === '/compact') {
         editor.focus();
         if (editor.tagName === 'TEXTAREA') {
@@ -1396,8 +1453,13 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
     console.log('暗色模式矩阵字符波纹验证通过: ' + JSON.stringify(darkProbe));
     await screenshot(client, '11-matrix-ripple-dark-on.png');
 
-    // 深色模式下同步校验浅底防白字 + 真暗黑输入卡下无框微遥测流 / 模型前缀 ✦ [10Ne] / 点击展开试管（含 Compact 顾问提醒态）
+    // 深色模式下显式模拟白底与真暗底两种输入卡底色，确保无论宿主当前处于浅色还是暗色主题都能稳定校验自适应对比度
     await page(client, () => {
+      const card = document.querySelector('[data-orca-prism-composer="1"]');
+      if (card) {
+        card.style.setProperty('background-color', '#ffffff', 'important');
+        card.style.setProperty('color', '#1f2328', 'important');
+      }
       window.__orcaPrismDebug?.setCompactTestOverride?.({
         usedTokens: 365_000, maxTokens: 1_048_576, modelRaw: 'Gemini 4 Neon',
         hasContextData: true, isWorking: false, cacheHitPct: 94.8,
@@ -1409,7 +1471,7 @@ async function checkFull(client, snapshot, { cachedOnly = false } = {}) {
       const ht = strip.getAttribute('data-host-theme');
       const numColor = getComputedStyle(strip.querySelector('.op-tel-num')).color;
       return ht === 'light' ? { hostTheme: ht, numColor } : false;
-    }, [], '浅色宿主切暗色材质时，白底输入框未自动保持浅底深字防白字');
+    }, [], '暗色材质下模拟白底输入框时，无框微遥测流未自动保持浅底深字防白字');
     await page(client, () => {
       const card = document.querySelector('[data-orca-prism-composer="1"]');
       if (card) {
@@ -1536,6 +1598,8 @@ function restoreDiskFile(filePath, snap) {
     fs.rmSync(filePath, { force: true });
     return;
   }
+  // 没变就不碰它
+  if (fs.existsSync(filePath) && Buffer.compare(fs.readFileSync(filePath), snap.bytes) === 0) return;
   const tmp = filePath + '.' + process.pid + '.restore.tmp';
   fs.writeFileSync(tmp, snap.bytes);
   fs.renameSync(tmp, filePath);
@@ -1575,7 +1639,7 @@ async function restoreUserConfigSnapshot(client, origCfg) {
   await page(client, (cfg) => {
     window.__orcaPrismUpdateConfig?.(cfg, { persist: false });
     delete window.__orcaPrismPausePersist;
-  }, origCfg);
+  }, { look: 'horizon', language: 'auto', ...origCfg }); // 从没存过这两项的，补回默认值，不然页面会留在经典外观
   await delay(180);
 
   const actual = await page(client, () => {
@@ -1589,6 +1653,8 @@ async function restoreUserConfigSnapshot(client, origCfg) {
       config: dbg?.config || null,
       panelInputs,
       rootAttr: document.documentElement.getAttribute('data-orca-prism'),
+      look: document.querySelector('#orca-prism-ctrl-panel [data-op-look]')?.value,
+      language: document.querySelector('#orca-prism-ctrl-panel [data-op-lang]')?.value,
     };
   });
   assert.ok(actual.config, '还原后无法读取页面 Prism 配置状态');
@@ -1600,6 +1666,8 @@ async function restoreUserConfigSnapshot(client, origCfg) {
     }
   }
   assert.equal(actual.rootAttr, origCfg.enabled ? '1' : null, '总开关根属性未还原');
+  assert.equal(actual.look, origCfg.look === 'classic' ? 'classic' : 'horizon', '外观未还原');
+  assert.equal(actual.language, ['zh', 'en'].includes(origCfg.language) ? origCfg.language : 'auto', '语言未还原');
 }
 
 async function main() {
@@ -1704,9 +1772,10 @@ async function main() {
   }
 }
 
+const isDirectMain = Boolean(process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url));
 if (process.env.ORCA_PRISM_E2E_CAPTURE === '1' && process.send) {
   observeDaemonFetch();
-} else {
+} else if (isDirectMain) {
   main().catch((err) => {
     console.error(err.message === CDP_UNAVAILABLE ? err.message : err);
     process.exitCode = 1;

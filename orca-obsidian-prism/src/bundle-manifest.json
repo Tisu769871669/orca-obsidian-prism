@@ -1,15 +1,20 @@
 {
-  "version": "2.0.0",
+  "version": "2.12.0",
   "css": [
-    "src/orca-prism.css"
+    "src/orca-prism.css",
+    "src/horizon.css"
   ],
   "scripts": [
+    "src/i18n-en.js",
+    "src/i18n.js",
     "src/orca-host-bridge.js",
     "src/stream-telemetry-engine.js",
     "src/session-kv-matcher.js",
     "src/compact-advisor.js",
     "src/quota-pool-router.js",
     "src/telemetry-view-model.js",
+    "src/popover-anchor-geometry.js",
+    "src/render-scheduler.js",
     "vendor/motion-engine.js",
     "vendor/prism-rim-canvas.js",
     "vendor/dual-mascot-rig.js",
@@ -22,6 +27,7 @@
     "vendor/conv-aura.js",
     "vendor/stream-choreography.js",
     "vendor/effort-slider/effort-i18n.js",
+    "vendor/effort-slider/model-sync-helper.js",
     "vendor/effort-slider/upstream-client.js",
     "vendor/periodic-picker/periodic-i18n-9loc.js",
     "vendor/periodic-picker/model-catalog.js",
@@ -37,6 +43,9 @@
     "vendor/periodic-picker/keyboard-3d-gl.js",
     "vendor/periodic-picker/bento-ui.js",
     "vendor/periodic-picker/periodic-picker.js",
+    "src/horizon-paint.js",
+    "src/horizon-panels.js",
+    "src/horizon-bridge.js",
     "src/orca-effort-bridge.js",
     "src/orca-optics-bridge.js",
     "src/orca-runtime.js"

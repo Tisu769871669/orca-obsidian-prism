@@ -11,6 +11,13 @@ const STATE_FILE = path.join(ROOT_DIR, '.patched-shortcuts.json');
 export const CDP_FLAG = '--remote-debugging-port=0';
 export const POWERSHELL_UTF8 = '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)';
 
+/** 不用快捷方式时，怎样带着调试端口打开 Orca */
+export function manualLaunchHint(platform = process.platform) {
+  if (platform === 'darwin') return 'open -a Orca --args ' + CDP_FLAG;
+  if (platform === 'win32') return '"%LOCALAPPDATA%\\Programs\\orca\\Orca.exe" ' + CDP_FLAG;
+  return 'orca-ide ' + CDP_FLAG + '（AppImage 则是 ./orca-linux.AppImage ' + CDP_FLAG + '）';
+}
+
 export function resolveStartupVbsPath() {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'orca-obsidian-prism-daemon.vbs');
@@ -27,10 +34,13 @@ function shortcutKey(file) {
 export function findOrcaShortcuts({
   home = os.homedir(),
   appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming'),
+  oneDrive = process.env.OneDrive,
 } = {}) {
   const pinned = path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned');
   const candidates = [
     path.join(home, 'Desktop', 'Orca.lnk'),
+    // 桌面交给 OneDrive 同步时，真正的桌面在它的目录里
+    ...(oneDrive ? [path.join(oneDrive, 'Desktop', 'Orca.lnk'), path.join(oneDrive, '桌面', 'Orca.lnk')] : []),
     path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Orca.lnk'),
     path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Orca', 'Orca.lnk'),
     path.join(pinned, 'TaskBar', 'Orca.lnk'),

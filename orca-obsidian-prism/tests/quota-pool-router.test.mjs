@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import '../src/i18n.js';
 import '../src/quota-pool-router.js';
 
 const {
   resolveActivePoolId,
+  resolveEffectiveCcProPool,
+  formatCcProAccountBadge,
   formatTightestQuotaChip,
   formatQuotaChipTitle,
   resolvePoolStatusTag,
@@ -222,4 +225,211 @@ test('底栏胶囊与试管双形态视图模型格式化精确（同币种比�
   assert.match(dsVm.kvRow2.title, /Magpie 7日用量统计 · 7日 18 次调用/);
   assert.equal(dsVm.barRow2.barStyle, 'cross');
   assert.equal(dsVm.barRow2.pct, 28);
+});
+
+test('resolveEffectiveCcProPool 多环境与多账号跟随：TW 不被 AU/本机残留覆盖、切号与切系统默认准确、顶部与卡片完全一致', () => {
+  const idLocalAu = '11111111-1111-4111-8111-111111111111';
+  const idRemoteAu = '22222222-2222-4222-8222-222222222222';
+  const idRemoteTw = '33333333-3333-4333-8333-333333333333';
+
+  const localAuPool = {
+    id: 'cc-pro',
+    kind: 'window',
+    label: 'Claude Code',
+    tabLabel: 'CC Pro',
+    provider: 'Claude Code · Official',
+    available: true,
+    h5: { remainingPct: 100, usedPct: 0, resetAt: null, resetText: '' },
+    weekly: { remainingPct: 91, usedPct: 9, resetAt: '2026-12-17T02:00:00Z', resetText: '6d 12h' },
+    plan: 'pro',
+    readAt: '2026-12-10T14:00:00Z',
+    ccProStatus: 'ok',
+    ccProError: null,
+    ccProSource: 'local-oauth',
+    ccProScope: 'local',
+    ccProProfileId: idLocalAu,
+    ccProAccountEmail: 'au-demo@example.com',
+  };
+
+  const remoteMultiPool = {
+    id: 'cc-pro',
+    kind: 'window',
+    label: 'Claude Code',
+    tabLabel: 'CC Pro',
+    provider: 'Claude Code · Official',
+    available: true,
+    h5: { remainingPct: 94, usedPct: 6, resetAt: '2026-12-10T18:42:00Z', resetText: '4h 42m' },
+    weekly: { remainingPct: 59, usedPct: 41, resetAt: '2026-12-11T23:00:00Z', resetText: '1d 9h' },
+    plan: 'pro',
+    readAt: '2026-12-10T14:00:00Z',
+    ccProStatus: 'ok',
+    ccProError: null,
+    ccProSource: 'remote-cc-pro',
+    ccProScope: 'remote',
+    ccProProfileId: idRemoteTw,
+    ccProAccountEmail: 'tw-demo@example.com',
+    ccProAccountRegion: 'TW',
+    ccProAccounts: [
+      {
+        profileId: idRemoteAu,
+        email: 'au-demo@example.com',
+        region: 'AU',
+        active: false,
+        available: false,
+        status: 'unauthorized',
+        stale: true,
+        error: '官方 OAuth 凭证无效或已过期（HTTP 401）',
+        plan: 'pro',
+        h5: null,
+        weekly: null,
+        readAt: '2026-12-10T07:23:00Z',
+      },
+      {
+        profileId: idRemoteTw,
+        email: 'tw-demo@example.com',
+        region: 'TW',
+        active: true,
+        available: true,
+        status: 'ok',
+        stale: false,
+        error: null,
+        plan: 'pro',
+        h5: { remainingPct: 94, usedPct: 6, resetAt: '2026-12-10T18:42:00Z', resetText: '4h 42m' },
+        weekly: { remainingPct: 59, usedPct: 41, resetAt: '2026-12-11T23:00:00Z', resetText: '1d 9h' },
+        readAt: '2026-12-10T14:00:00Z',
+      },
+    ],
+  };
+
+  // 即使顶层快照错误地放了 localAuPool，只要带有双源，前端按远端环境 + TW 账号仍精确裁决为 TW
+  const mixedBase = {
+    ...localAuPool,
+    ccProSources: { local: localAuPool, remote: remoteMultiPool },
+  };
+
+  const fmtWin = (w) => (w ? `${w.remainingPct}%${w.resetText ? ` · ${w.resetText}` : ''}` : '—');
+
+  // 1) 远端会话选中 TW：严格显示 TW 额度，绝不被本机 AU 覆盖，且顶部摘要与底部卡片完全一致
+  const resolvedTw = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'remote',
+    selectedAccountId: idRemoteTw,
+    selectedEmail: 'tw-demo@example.com',
+    isSystemDefault: false,
+  });
+  assert.equal(resolvedTw.available, true);
+  assert.equal(resolvedTw.ccProProfileId, idRemoteTw);
+  assert.equal(resolvedTw.ccProAccountEmail, 'tw-demo@example.com');
+  assert.equal(resolvedTw.ccProAccountRegion, 'TW');
+  assert.equal(resolvedTw.h5.remainingPct, 94);
+  assert.equal(resolvedTw.weekly.remainingPct, 59);
+  assert.equal(formatTightestQuotaChip(resolvedTw), '周 59%');
+
+  const vmTw = buildPoolCardViewModel(resolvedTw, fmtWin);
+  assert.equal(vmTw.kvRow1.key, '5h 配额 (Claude Code)');
+  assert.equal(vmTw.kvRow1.value, '94% · 4h 42m');
+  assert.equal(vmTw.barRow1.value, vmTw.kvRow1.value, '弹窗顶部 5h 配额与底部 5h 窗口必须一致');
+  assert.equal(vmTw.kvRow2.key, '周配额 (Claude Code)');
+  assert.equal(vmTw.kvRow2.value, '59% · 1d 9h');
+  assert.equal(vmTw.barRow2.value, vmTw.kvRow2.value, '弹窗顶部周配额与底部周额度必须一致');
+  assert.equal(vmTw.accountBadge.text, 'TW · tw-demo');
+  assert.equal(vmTw.accountBadge.scopeText, '远端');
+  assert.match(formatQuotaChipTitle(resolvedTw), /tw-demo@example\.com/);
+
+  // 2) 远端会话从 TW 切回 AU（auth_error）：如实展示 AU 账号异常，绝不残留 TW 或串用本机 AU
+  const resolvedAu = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'remote',
+    selectedAccountId: idRemoteAu,
+    selectedEmail: 'au-demo@example.com',
+    isSystemDefault: false,
+  });
+  assert.equal(resolvedAu.available, false);
+  assert.equal(resolvedAu.ccProProfileId, idRemoteAu);
+  assert.equal(resolvedAu.ccProAccountRegion, 'AU');
+  assert.equal(resolvedAu.ccProStatus, 'unauthorized');
+  const badgeAu = formatCcProAccountBadge(resolvedAu);
+  assert.equal(badgeAu.text, 'AU · au-demo');
+  assert.equal(badgeAu.tone, 'warn');
+  assert.deepEqual(resolvePoolStatusTag(resolvedAu), { text: '已过期', tone: 'warn' });
+
+  // 3) 远端切到系统默认：如实展示系统默认状态，不被托管账号顶替
+  const resolvedSys = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'remote',
+    selectedAccountId: null,
+    selectedEmail: null,
+    isSystemDefault: true,
+    orcaNativeUsage: {
+      scope: 'remote',
+      accountId: null,
+      isSystemDefault: true,
+      status: 'unavailable',
+      failureKind: 'missing-credentials',
+      error: 'No subscription plan',
+      h5: null,
+      weekly: null,
+    },
+  });
+  assert.equal(resolvedSys.available, false);
+  assert.equal(resolvedSys.ccProSystemDefault, true);
+  assert.equal(resolvedSys.ccProStatus, 'no_credentials');
+  assert.equal(formatCcProAccountBadge(resolvedSys).text, '系统默认');
+  assert.equal(formatCcProAccountBadge(resolvedSys).scopeText, '远端');
+
+  // 4) 远端 Orca 原生快照比云端缓存更新时：采纳最新窗口并保留云端区服标识
+  const resolvedFresh = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'remote',
+    selectedAccountId: idRemoteTw,
+    selectedEmail: 'tw-demo@example.com',
+    isSystemDefault: false,
+    orcaNativeUsage: {
+      scope: 'remote',
+      accountId: idRemoteTw,
+      email: 'tw-demo@example.com',
+      isSystemDefault: false,
+      status: 'ok',
+      h5: { remainingPct: 86, usedPct: 14, resetAt: '2026-12-10T18:42:00Z', resetText: '4h 36m' },
+      weekly: { remainingPct: 58, usedPct: 42, resetAt: '2026-12-11T23:00:00Z', resetText: '1d 8h' },
+      updatedAt: Date.parse('2026-12-10T14:05:00Z'),
+    },
+  });
+  assert.equal(resolvedFresh.ccProSource, 'orca-native');
+  assert.equal(resolvedFresh.h5.remainingPct, 86);
+  assert.equal(resolvedFresh.weekly.remainingPct, 58);
+  assert.equal(resolvedFresh.ccProAccountRegion, 'TW');
+
+  // 5) 切回本机会话：展示本机选中账号额度（91%），绝不被远端 TW 覆盖
+  const resolvedLocal = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'local',
+    selectedAccountId: idLocalAu,
+    selectedEmail: 'au-demo@example.com',
+    isSystemDefault: false,
+  });
+  assert.equal(resolvedLocal.available, true);
+  assert.equal(resolvedLocal.ccProScope, 'local');
+  assert.equal(resolvedLocal.ccProProfileId, idLocalAu);
+  assert.equal(resolvedLocal.weekly.remainingPct, 91);
+  assert.equal(formatCcProAccountBadge(resolvedLocal).scopeText, '本机');
+  assert.equal(formatCcProAccountBadge(resolvedLocal).text, 'au-demo');
+
+  // 6) 本机切换新账号但后端缓存仍是旧号时：优先使用 Orca 原生新号快照而非误显旧号
+  const idLocalNew = '44444444-4444-4444-8444-444444444444';
+  const resolvedLocalSwitched = resolveEffectiveCcProPool(mixedBase, {
+    envScope: 'local',
+    selectedAccountId: idLocalNew,
+    selectedEmail: 'new-local@example.com',
+    isSystemDefault: false,
+    orcaNativeUsage: {
+      scope: 'local',
+      accountId: idLocalNew,
+      email: 'new-local@example.com',
+      isSystemDefault: false,
+      status: 'ok',
+      h5: { remainingPct: 72, usedPct: 28, resetAt: null, resetText: '' },
+      weekly: { remainingPct: 65, usedPct: 35, resetAt: null, resetText: '' },
+      updatedAt: Date.parse('2026-12-10T14:06:00Z'),
+    },
+  });
+  assert.equal(resolvedLocalSwitched.ccProProfileId, idLocalNew);
+  assert.equal(resolvedLocalSwitched.h5.remainingPct, 72);
+  assert.equal(resolvedLocalSwitched.weekly.remainingPct, 65);
+  assert.equal(formatCcProAccountBadge(resolvedLocalSwitched).text, 'new-local');
 });

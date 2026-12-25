@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { discoverClaudeHomes } from './claude-profiles.mjs';
+import './i18n.js';
 import './session-kv-matcher.js';
 
 const matcher = globalThis.__orcaPrismSessionKv;

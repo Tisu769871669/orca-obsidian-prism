@@ -7,7 +7,7 @@
 
 ## 本项目与上游/宿主关系总览
 
-- **上游光学与物理渲染引擎**：[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)（作者：RMvdesi 及全体社区贡献者；同步基线：`v1.0.9-beta.2` / `bf64fdc9ced2e485b60816e334601a565e1e144b`；协议：`GPL-3.0-only`）。
+- **上游光学与物理渲染引擎**：[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)（作者：RMvdesi 及全体社区贡献者；同步基线：`v1.1.1`（正式稳定版）/ `438dad0ed3eea93115b9219ac2013acd6ad77091`；协议：`GPL-3.0-only`）。
 - **目标适配宿主**：[stablyai/orca](https://github.com/stablyai/orca)（协议：`MIT`）。本项目仅通过标准 Chrome DevTools Protocol（CDP）与 Orca 主题插件清单实现零侵入外观扩展，不包含 Orca 源码，不修改 Orca 二进制或 `app.asar`。
 
 ## 复用的上游模块边界（`vendor/` 目录逐字节保持上游原文件，便于追踪与同步）
@@ -17,22 +17,22 @@
 | `vendor/motion-engine.js` | `RMvdesi/obsidian-prism` | 4 档阻尼弹簧微交互物理引擎 |
 | `vendor/prism-rim-canvas.js` | `RMvdesi/obsidian-prism` | 输入区 GPU Canvas 棱镜流光边框控制器 |
 | `vendor/dual-mascot-rig.js` | `RMvdesi/obsidian-prism` | 四物种像素桌宠骨架与栖息地灯光物理引擎 |
-| `vendor/smooth-caret.js` | `RMvdesi/obsidian-prism` | FastDOM 丝滑输入光标（同步 `v1.0.9-beta.2`） |
+| `vendor/smooth-caret.js` | `RMvdesi/obsidian-prism` | FastDOM 丝滑输入光标（同步 `v1.1.1`） |
 | `vendor/vial-core.js` | `RMvdesi/obsidian-prism` | 实体液体物理试管渲染引擎 |
 | `vendor/crystal-prism-core.js` | `RMvdesi/obsidian-prism` | WebGL2 Voronoi 切面折射水晶条与 4 路星芒 |
 | `vendor/animated-icons.js` | `RMvdesi/obsidian-prism` | Google 四色柔光星芒与微动态 SVG 图标 |
-| `vendor/model-glyph-crystal.js` | `RMvdesi/obsidian-prism` | 官方模型品牌晶石徽标路径与解析器 |
+| `vendor/model-glyph-crystal.js` | `RMvdesi/obsidian-prism` | 模型标签与品牌解析器（上游 `v1.0.9` 起移除品牌路径表，品牌徽标路径改由 `src/orca-optics-bridge.js` 自持，逐字保留自上游 `v1.0.9-beta.2`） |
 | `vendor/ripple-core.js` | `RMvdesi/obsidian-prism` | WebGL2/2D 地平线呼吸光晕与矩阵字符波纹引擎 |
 | `vendor/conv-aura.js` | `RMvdesi/obsidian-prism` | 对话区呼吸光晕阶段光学曲线 |
 | `vendor/stream-choreography.js` | `RMvdesi/obsidian-prism` | 丝绒流式文字渐显与编排 |
-| `vendor/effort-slider/*` | `RMvdesi/obsidian-prism` | 22 颗星尘粒子物理推理强度滑块与多语言词典 |
-| `vendor/periodic-picker/*` | `RMvdesi/obsidian-prism` | 2D 扁平与 3D WebGL2 PBR 机械键盘元素周期表、OLED 副屏与机械轴音效 |
+| `vendor/effort-slider/*` | `RMvdesi/obsidian-prism` | 22 颗星尘粒子物理推理强度滑块、多语言词典与 `v1.0.9` 新增的多席位模型同步辅助库 `model-sync-helper.js` |
+| `vendor/periodic-picker/*` | `RMvdesi/obsidian-prism` | 2D 扁平（支持 `Gemini Helium 2He` `501.6nm` 与 11 语种）及 3D WebGL2 PBR 机械键盘元素周期表、OLED 副屏与机械轴音效 |
 
 ## Orca 适配层（本项目新增，同样按 `GPL-3.0-only` 开源）
 
 - `src/orca-host-bridge.js`、`src/orca-effort-bridge.js`、`src/orca-optics-bridge.js`、`src/orca-runtime.js`、`src/orca-prism.css`、`src/bundle-manifest.json`
-- `src/local-config.mjs`、`src/quota-service.mjs`、`src/cc-pro-quota-service.mjs`、`src/claude-profiles.mjs`、`src/quota-pool-router.js`、`src/telemetry-view-model.js`、`src/connectivity-service.mjs`、`src/session-kv-matcher.js`、`src/session-kv-service.mjs`、`src/stream-telemetry-engine.js`、`src/compact-advisor.js`、`src/daemon.mjs`、`src/cdp-client.mjs`、`src/shortcuts.mjs`
-- `install.mjs`、`uninstall.mjs`、`restart-orca.mjs`、`scripts/sync-upstream.mjs`
+- `src/local-config.mjs`、`src/quota-service.mjs`、`src/connectivity-service.mjs`、`src/session-kv-matcher.js`、`src/session-kv-service.mjs`、`src/stream-telemetry-engine.js`、`src/compact-advisor.js`、`src/daemon.mjs`、`src/cdp-client.mjs`、`src/shortcuts.mjs`
+- `install.mjs`、`uninstall.mjs`、`restart-orca.mjs`、`scripts/sync-upstream.mjs`、`upstream-lock.json`（上游 tag+SHA 精确锁定）、`upstream-adaptations.json`（上游 C 级变更适配登记）
 
 --- BEGIN UPSTREAM GPL NOTICE ---
 # Third-Party Open Source Notices & Upstream Credits

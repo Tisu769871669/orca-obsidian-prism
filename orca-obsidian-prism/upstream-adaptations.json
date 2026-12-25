@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "adaptations": [
+    {
+      "tag": "v1.0.9",
+      "sha": "f7568cea57672d0d51dcee96d4f2e52b4a87601e",
+      "from": {
+        "tag": "v1.0.9-beta.2",
+        "sha": "bf64fdc9ced2e485b60816e334601a565e1e144b"
+      },
+      "addedFiles": {
+        "vendor/effort-slider/model-sync-helper.js": "vendor/effort-slider/model-sync-helper.js"
+      },
+      "acceptedBlockers": {
+        "added: vendor/effort-slider/model-sync-helper.js": "上游 upstream-client.js 在工厂执行时读取 globalThis.__agPrismModelSync（缺失时回退内置逻辑）。按上游 effortSlider 通道顺序原样落入 vendor/，并在 src/bundle-manifest.json 中排在 upstream-client.js 之前注入；纯函数库，加载期无副作用。",
+        "vendor/model-glyph-crystal.js.__agPrismModelGlyphCrystal.BRAND_PATHS": "上游移除品牌矢量路径表（改用 Antigravity 原生 model-selector-icon）。src/orca-optics-bridge.js 改由本地 BRAND_GLYPH_PATHS（逐字保留 beta.2 路径）生成 Claude/GPT/DeepSeek/智谱徽标，并为徽标容器补齐 data-testid=model-selector-icon，使 v1.0.9 周期表继续把迷你键帽锚定在徽标之后。",
+        "vendor/model-glyph-crystal.js.__agPrismModelGlyphCrystal.createModelGlyphCrystalController": "形参由解构对象改为单个 opts 对象（仍为对象参数，额外透传给 orch-crystal-panel）。Orca 适配层未实例化该控制器，仅调用 parseModelLabelInfo（签名与行为不变）。",
+        "vendor/ripple-core.js.__agCsRippleCore.computeHorizonUniforms": "新增可选尾参 cp0（壁纸调色板）与 convMode（对话聚焦），缺省时回退模块状态，7 参旧调用保持等价。适配层只经 mountBrandHorizonGlow 间接使用，并显式传入 conv:false 锁定升级前的地平线光晕观感。",
+        "vendor/stream-choreography.js.__agPrismStreamChoreography.createStreamChoreographyController": "新增可选依赖 onComposerGeomChange（isF 守卫，未传不报错）。适配层不实例化该控制器；改由 orca-host-bridge.notifyComposerGeomDirty 在输入区切换与推理强度弹层动画结束时派发 ag-prism-composer-geom-dirty，供 v1.0.9 的 rim/crystal/caret 作废几何缓存。",
+        "vendor/prism-rim-canvas.js.__agPrismRimCanvas.createPrismRimCanvasController": "仅解构改为别名（isDestroyed: dead 等），依赖键集合不变；可选回调均以 ?.() 调用。",
+        "vendor/smooth-caret.js.__agPrismSmoothCaret.createSmoothCaretController": "仅解构改为别名，依赖键 isDestroyed/isEnabled/setAttrIfChanged/runGuardedMut 不变；新增的 DOM 总线为可选（缺失时回退 ResizeObserver）。",
+        "vendor/conv-aura.js.__agPrismConvAura.createConvAuraController": "仅解构改为别名，依赖键不变；适配层只调用 computeConvAuraOptics（签名不变）。",
+        "vendor/dual-mascot-rig.js.__agDualMascotRig.drawLayerSet": "新增可选尾参 d = 0（方向光），适配层不直接调用。",
+        "vendor/dual-mascot-rig.js.__agPrismMascotArt.drawLayerSet": "同 __agDualMascotRig.drawLayerSet，新增可选尾参 d = 0，适配层不直接调用。",
+        "vendor/effort-slider/upstream-client.js.AntigravityCodexEffortSlider.installEffortMemoryGuard": "形参重命名（options → o），语义不变；适配层禁用自动启动且不调用。",
+        "vendor/effort-slider/upstream-client.js.AntigravityCodexEffortSlider.installCodexEffortSlider": "形参改为 o = {} 默认值，语义不变；适配层禁用自动启动且不调用（仅使用 mountCodexEffortSlider，seat 契约不变）。",
+        "vendor/periodic-picker/bento-ui.js.__agPeriodicBentoUi.resolveHoldRingStops": "形参重命名（profile → p），语义不变。",
+        "vendor/periodic-picker/periodic-picker.js.__agPrismPeriodicPickerFactory.resolveHoldRingStops": "形参重命名（profile → p），语义不变。",
+        "instance.caretaker.measureSnapshot": "实例方法形参重命名，适配层仅调用 teardown。",
+        "instance.caretaker.applyMutations": "实例方法形参重命名，适配层仅调用 teardown。",
+        "instance.caretaker.sync": "实例方法形参重命名，适配层仅调用 teardown。",
+        "instance.caretaker.queue": "实例方法形参重命名，适配层仅调用 teardown。",
+        "instance.vial.agitate": "形参重命名（strength → s），默认值 1.6 与实现不变。",
+        "instance.vial.impulse": "形参重命名（strength → s），默认值 1.6 与实现不变。",
+        "instance.vial.tilt": "形参重命名（angleOrImpulse → a），默认值 0.18 与实现不变。"
+      }
+    },
+    {
+      "tag": "v1.1.1",
+      "sha": "438dad0ed3eea93115b9219ac2013acd6ad77091",
+      "from": {
+        "tag": "v1.0.9",
+        "sha": "f7568cea57672d0d51dcee96d4f2e52b4a87601e"
+      },
+      "addedFiles": {},
+      "acceptedBlockers": {
+        "vendor/prism-rim-canvas.js.__agPrismRimCanvas.createPrismRimCanvasController": "上游在解构配置对象中新增可选回调 isAllowed: ok，内部以 (!ok || ok()) 守卫，缺省时等价于允许；src/orca-runtime.js 的 mountPrismRimController 已显式传入 isAllowed: () => Boolean(config.enabled) && Boolean(config.prismRim)。另经实测确认 motion-engine.js（O.freeze 别名压缩）与 periodic-2d-view.js（UMD 参数 root→r 压缩）的运行时全局导出与签名均无破坏性变更。"
+      }
+    }
+  ]
+}
